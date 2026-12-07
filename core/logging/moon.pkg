@@ -4,12 +4,12 @@ import {
   "moonbitlang/moonback",
   "moonbitlang/async/http",
   "moonbitlang/core/env",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 import {
   "moonbitlang/async",
   "moonbitlang/async/http",
   "moonbitlang/moonback",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 } for "test"

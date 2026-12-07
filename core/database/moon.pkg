@@ -8,5 +8,5 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/string",
   "moonbitlang/x/time",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }

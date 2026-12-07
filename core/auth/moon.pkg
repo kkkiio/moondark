@@ -8,7 +8,7 @@ import {
   "moonbitlang/moonback",
   "KKKIIO/moondark/auth/oauth2",
   "KKKIIO/moondark/sessions",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 import {

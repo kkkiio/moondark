@@ -12,7 +12,7 @@ import {
   "moonbitlang/async@0.22.10",
   "moonbitlang/moonback@0.8.11",
   "moonbitlang/x@0.5.9",
-  "tonyfettes/xlog@0.5.1",
+  "KKKIIO/slog@0.1.0",
 }
 
 preferred_target = "native"

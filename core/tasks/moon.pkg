@@ -6,7 +6,7 @@ import {
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/x/uuid",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 import {

@@ -125,37 +125,35 @@ pub fn[U : AuthUser] SocialFlow::callback_handler(
       nonce~,
     ) catch {
       e => {
-        if @xlog.warn(category="moondark.auth") is Some(ev) {
-          ev.write_object_begin()
-          ev.write_object_field("provider", provider.name)
-          match e {
-            @oauth2.EntropyUnavailable =>
-              ev.write_object_field("error", "entropy_unavailable")
-            @oauth2.TokenExchangeFailed(code, _, cause~) => {
-              ev.write_object_field("error", "token_exchange_failed")
-              ev.write_object_field("upstream_status", code)
-              if cause is Some(c) {
-                ev.write_object_field("error.cause", c.to_string())
-              }
+        let attrs : Map[String, Json] = { "provider": Json(provider.name) }
+        match e {
+          @oauth2.EntropyUnavailable =>
+            attrs["error"] = Json("entropy_unavailable")
+          @oauth2.TokenExchangeFailed(code, _, cause~) => {
+            attrs["error"] = Json("token_exchange_failed")
+            attrs["upstream_status"] = Json(code)
+            if cause is Some(c) {
+              attrs["error.cause"] = Json(c.to_string())
             }
-            @oauth2.UserInfoFailed(code, _, cause~) => {
-              ev.write_object_field("error", "user_info_failed")
-              ev.write_object_field("upstream_status", code)
-              if cause is Some(c) {
-                ev.write_object_field("error.cause", c.to_string())
-              }
-            }
-            @oauth2.InvalidTokenResponse(_) =>
-              ev.write_object_field("error", "invalid_token_response")
-            @oauth2.InvalidIdToken(_) =>
-              ev.write_object_field("error", "invalid_id_token")
-            @oauth2.ClaimMismatch(_) =>
-              ev.write_object_field("error", "claim_mismatch")
-            @oauth2.TokenExpired(_, _) =>
-              ev.write_object_field("error", "token_expired")
           }
-          ev.write_object_end()
+          @oauth2.UserInfoFailed(code, _, cause~) => {
+            attrs["error"] = Json("user_info_failed")
+            attrs["upstream_status"] = Json(code)
+            if cause is Some(c) {
+              attrs["error.cause"] = Json(c.to_string())
+            }
+          }
+          @oauth2.InvalidTokenResponse(_) =>
+            attrs["error"] = Json("invalid_token_response")
+          @oauth2.InvalidIdToken(_) => attrs["error"] = Json("invalid_id_token")
+          @oauth2.ClaimMismatch(_) => attrs["error"] = Json("claim_mismatch")
+          @oauth2.TokenExpired(_, _) => attrs["error"] = Json("token_expired")
         }
+        @slog.warn(
+          "identity verification failed",
+          category="moondark.auth",
+          attrs=Json::object(attrs),
+        )
         res.send_json({ "error": "identity verification failed." }, status=502)
         return
       }

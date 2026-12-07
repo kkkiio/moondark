@@ -60,10 +60,8 @@ MoonDark 是基于 MoonBack 的 MoonBit 后端框架（功能参考 [Django](htt
 
 ## Domain Language
 
-- **DB** — `database` 中的连接池句柄，由 `DB::create` 与 `DBExecutor` 成对返回。
-- **Conn / Transaction / PreparedStatement / RowStream** — 仅在所属 `with_*` 回调内有效，离开作用域后操作抛出 `DatabaseError::ScopeExpired`；清理由库在取消保护下完成。
 - **DBExecutor** — 驱动连接创建与销毁的池执行器，必须在 task group 中 `spawn_bg` 运行。
-- **Integration module（集成模块）** — 封装一种第三方技术、实现 core 后端接口的模块，如 `moondark_postgresql`。
+- **Integration module** — 封装一种第三方技术、实现 core 后端接口的模块，如 `moondark_postgresql`。
   _Avoid_: 驱动模块、contrib
 - **Backend** — 某个 core 接口的一个实现，如数据库驱动、`SessionStore`、任务后端。
 - **Driver / Connector** — `database/driver` 中的 trait，由集成模块的 `database/` 子包实现，负责打开底层数据库连接。
@@ -141,29 +139,14 @@ API docs comments 写：
 - H1 下首段用 1 句话说明模块/包是什么、解决什么问题。
 - `README.mbt.md` 第一个 H2 标题固定为 `Quick Start`，给出最小可运行的 `mbt check` 示例（仅在需要外部服务或监听端口时用 `mbt nocheck`）。
 
-### Agent Research
-
-在 `docs/research/` 撰写调研文档时，署名为 agent 模型名，而不是仓库所有者。
-调研文档不写当前项目决策，只记录调研发现。
-
 ## Operation Guide
 
 ### Development Workflow
 
-修改 `*.mbt` 或 `README.mbt.md` 后，在仓库根目录依次运行：
-
-```bash
-moon check --deny-warn
-moon test
-moon fmt
-```
-
-等价的 just 命令：
-
 ```bash
 just check
-just test
 just fmt
+just test
 ```
 
 ### Testing
@@ -192,7 +175,7 @@ just fmt
 
 ### Release
 
-版本策略：三个发布模块（`core/`、`sqlite/`、`postgresql/`）在 `0.x` 阶段保持大/中版本（`0.minor.0`）对齐，破坏性变更时同步升级；兼容的小版本（`0.minor.patch`，如仅修复单个模块 bug 或文档）按需独立 bump，无需强迫未变更的模块空升版本。`examples/todo` 标记了 `private = true`，不发布。
+版本策略：三个发布模块（`core/`、`sqlite/`、`postgresql/`）在 `0.x` 阶段保持大/中版本（`0.minor.0`）对齐，破坏性变更时同步升级。
 
 1. 按需 bump 变更模块的 `moon.mod` `version`（若 `core` 有破坏性变更则同步更新集成模块中的 `KKKIIO/moondark` 依赖版本与自身 `version`）。
 2. 给验证过的 commit 打 tag 并推送：`git tag v<version> && git push origin v<version>`。

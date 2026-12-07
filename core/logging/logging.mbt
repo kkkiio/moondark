@@ -63,47 +63,45 @@ pub fn middleware(
       }
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
-      let emit = (ev : @xlog.Event, error : String?) => {
-        ev.write_object_begin()
-        ev.write_object_field("http.request.method", method_name(req.meth))
-        ev.write_object_field("url.path", redact_path(req.path, path_redact[:]))
-        ev.write_object_field("http.response.status_code", status)
-        ev.write_object_field("http.server.request.duration", duration)
+      let build_attrs = (error : String?) => {
+        let attrs : Map[String, Json] = {
+          "http.request.method": Json(method_name(req.meth)),
+          "url.path": Json(redact_path(req.path, path_redact[:])),
+          "http.response.status_code": Json(status),
+          "http.server.request.duration": Json(duration),
+        }
         match query {
           Full(redact~) =>
             if req.search is Some(search) && !search.is_empty() {
-              ev.write_object_field(
-                "url.query",
-                redact_query(req.query(), redact[:]),
-              )
+              attrs["url.query"] = Json(redact_query(req.query(), redact[:]))
             }
           None => ()
         }
         if req.ip() is Some(ip) {
-          ev.write_object_field("client.address", ip.to_owned())
+          attrs["client.address"] = Json(ip.to_owned())
         }
         if req.headers.get("user-agent") is Some(ua) {
-          ev.write_object_field("user_agent.original", ua.to_owned())
+          attrs["user_agent.original"] = Json(ua.to_owned())
         }
         if error is Some(e) {
-          ev.write_object_field("error", e)
+          attrs["error"] = Json(e)
         }
-        ev.write_object_end()
+        Json::object(attrs)
       }
       match outcome {
         Err(e) => {
-          if @xlog.error(category~) is Some(ev) {
-            emit(ev, Some(e.to_string()))
-          }
+          @slog.error(
+            "http request",
+            category~,
+            attrs=build_attrs(Some(e.to_string())),
+          )
           raise e
         }
         Ok(_) =>
           if status >= 500 {
-            if @xlog.error(category~) is Some(ev) {
-              emit(ev, None)
-            }
-          } else if @xlog.info(category~) is Some(ev) {
-            emit(ev, None)
+            @slog.error("http request", category~, attrs=build_attrs(None))
+          } else {
+            @slog.info("http request", category~, attrs=build_attrs(None))
           }
       }
     }

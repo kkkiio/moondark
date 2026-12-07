@@ -4,7 +4,7 @@ import {
   "moonbitlang/moonback",
   "moonbitlang/async/io",
   "moonbitlang/core/env",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 import {
