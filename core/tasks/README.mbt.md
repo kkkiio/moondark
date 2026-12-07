@@ -43,7 +43,7 @@ dimensions through `ctx.event`:
 ///|
 async test {
   let def : @tasks.Task[Json] = @tasks.Task::new(name="charge")
-  let handler = def.bind((ctx, args) => {
+  let handler = def.bind((ctx, _args) => {
     ctx.event.set("order.id", "o42")
     Json::object({})
   })
