@@ -1,5 +1,0 @@
-supported_targets = "native"
-
-import {
-  "KKKIIO/slog",
-} for "test"

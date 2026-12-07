@@ -73,13 +73,7 @@ async test "middleware logs access fields and handler errors" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
       ctx.add_middleware(@logging.middleware())
-      ctx.get("/ok", (req, res) => {
-        guard @logging.get_event(req) is Some(ev) else {
-          fail("expect a wide event on the request")
-        }
-        ev.set("user.id", "u42")
-        res.send_text("ok")
-      })
+      ctx.get("/ok", (_req, res) => res.send_text("ok"))
       ctx.get("/boom", (_req, _res) => fail("boom"))
     }),
   )
@@ -92,7 +86,6 @@ async test "middleware logs access fields and handler errors" {
     fail("expect an access entry for /ok")
   }
   assert_true(ok.level == @slog.Info)
-  assert_eq(field(ok, "user.id"), Some(Json::string("u42")))
   assert_eq(field(ok, "http.request.method"), Some(Json::string("GET")))
   assert_eq(field(ok, "http.response.status_code"), Some(Json::number(200.0)))
   guard field(ok, "http.server.request.duration") is Some(Number(_, ..)) else {
@@ -102,9 +95,7 @@ async test "middleware logs access fields and handler errors" {
     fail("expect an error entry for /boom")
   }
   assert_true(boom.level == @slog.Error)
-  assert_eq(field(boom, "error"), Some(Json::boolean(true)))
-  guard field(boom, "exception.message") is Some(String(msg)) &&
-    msg.contains("boom") else {
+  guard field(boom, "error") is Some(String(msg)) && msg.contains("boom") else {
     fail("expect the propagated error in the entry")
   }
 }
