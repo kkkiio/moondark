@@ -54,12 +54,11 @@ pub async fn Auth::authenticate_password(
   guard cred.secret != "" else { return None }
   let ok = @bcrypt.verify(password=@utf8.encode(password), hashed=cred.secret) catch {
     e => {
-      @xlog.warn(category="moondark.auth") <?
-        {
-          "error": e.to_string(),
-          "identifier": identifier,
-          "message": "bcrypt verify failed; stored hash may be corrupt",
-        }
+      @slog.warn(
+        "bcrypt verify failed; stored hash may be corrupt",
+        category="moondark.auth",
+        attrs=({ "error": Show::to_string(e), "identifier": identifier } : Json),
+      )
       false
     }
   }
@@ -164,11 +163,11 @@ async fn Auth::mark_used(self : Self, cred : CredentialModel) -> Unit {
     last_used_at=now_ms(),
   )
   if !updated {
-    @xlog.debug(category="moondark.auth") <?
-      {
-        "message": "last_used_at stamp skipped: credential gone",
-        "identifier": cred.identifier,
-      }
+    @slog.debug(
+      "last_used_at stamp skipped: credential gone",
+      category="moondark.auth",
+      attrs=({ "identifier": cred.identifier } : Json),
+    )
   }
 }
 

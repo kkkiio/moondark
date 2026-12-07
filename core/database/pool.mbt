@@ -445,12 +445,11 @@ async fn Pool::release(
     @async.protect_from_cancel(() => entry.conn.reset_session()) catch {
       e => {
         bad = true
-        @xlog.debug(category="moondark.database") <?
-          {
-            "error": e.to_string(),
-            "conn": entry.id,
-            "message": "reset_session failed, discarding connection",
-          }
+        @slog.debug(
+          "reset_session failed, discarding connection",
+          category="moondark.database",
+          attrs=({ "error": e.to_string(), "conn": entry.id } : Json),
+        )
       }
     }
   }

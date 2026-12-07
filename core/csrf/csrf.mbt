@@ -86,7 +86,11 @@ pub fn CrossOriginProtection::middleware(
       self.check(req) catch {
         e => {
           let e : Error = e
-          @xlog.warn(category="moondark.csrf") <? { "error": e.to_string() }
+          @slog.warn(
+            "csrf validation error",
+            category="moondark.csrf",
+            attrs=({ "error": e.to_string() } : Json),
+          )
           return (self.deny_handler)(req, res)
         }
       }

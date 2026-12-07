@@ -276,3 +276,79 @@ test "default backoff doubles to a cap" {
   assert_eq(@tasks.default_backoff(11), 600_000)
   assert_eq(@tasks.default_backoff(30), 600_000)
 }
+
+///|
+priv struct TaskLogHandler {
+  entries : Array[@slog.Entry]
+}
+
+///|
+impl @slog.Handler for TaskLogHandler with fn handle(self, entry) {
+  self.entries.push(entry)
+}
+
+///|
+let task_log_entries : Array[@slog.Entry] = []
+
+///|
+fn init {
+  @slog.global().set_handler(TaskLogHandler::{ entries: task_log_entries, })
+  @slog.global().set_level(@slog.Trace)
+}
+
+///|
+fn task_entries() -> Array[@slog.Entry] {
+  task_log_entries.filter(e => {
+    e.category == Some("moondark.tasks") && e.message == "task executed"
+  })
+}
+
+///|
+async test "worker emits one wide event per attempt with task dimensions" {
+  run_db((db, _connector) => {
+    let backend = @tasks.DummyBackend::new()
+    let def : @tasks.Task[Json] = @tasks.Task::new(name="wide", max_attempts=2)
+    let id = db.with_transaction(tx => {
+      def.enqueue(backend, tx, args=Json::object({}))
+    })
+    let handler = def.bind((ctx, _args : Json) => {
+      ctx.event.set("order.id", "o42")
+      if ctx.attempt == 1 {
+        fail("boom")
+      }
+      Json::object({})
+    })
+    let worker = @tasks.Worker::new(
+      store=backend,
+      tasks=[handler],
+      now=() => 1000L,
+      backoff=_ => 0L,
+    )
+    let before = task_entries().length()
+    assert_true(worker.run_once())
+    guard task_entries().last() is Some(first) else {
+      fail("expect a wide event for the first attempt")
+    }
+    assert_true(first.level == @slog.Warn)
+    assert_eq(first.attrs.get("order.id"), Some(Json::string("o42")))
+    assert_eq(first.attrs.get("task.name"), Some(Json::string("wide")))
+    assert_eq(first.attrs.get("task.id"), Some(Json::string(id)))
+    assert_eq(first.attrs.get("outcome"), Some(Json::string("retry")))
+    assert_eq(first.attrs.get("error"), Some(Json::boolean(true)))
+    guard first.attrs.get("exception.message") is Some(String(msg)) &&
+      msg.contains("boom") else {
+      fail("expect the failure on the wide event")
+    }
+    // second attempt succeeds at info
+    assert_true(worker.run_once())
+    let entries = task_entries()
+    assert_eq(entries.length(), before + 2)
+    guard entries.last() is Some(second) else {
+      fail("expect a wide event for the second attempt")
+    }
+    assert_true(second.level == @slog.Info)
+    assert_eq(second.attrs.get("outcome"), Some(Json::string("success")))
+    assert_eq(second.attrs.get("order.id"), Some(Json::string("o42")))
+    assert_eq(second.attrs.get("error"), None)
+  })
+}

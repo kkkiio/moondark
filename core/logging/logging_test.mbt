@@ -1,10 +1,10 @@
 ///|
 struct MemoryHandler {
-  entries : Array[@xlog.Entry]
+  entries : Array[@slog.Entry]
 }
 
 ///|
-impl @xlog.Handler for MemoryHandler with fn handle(self, entry) {
+impl @slog.Handler for MemoryHandler with fn handle(self, entry) {
   self.entries.push(entry)
 }
 
@@ -12,21 +12,21 @@ impl @xlog.Handler for MemoryHandler with fn handle(self, entry) {
 /// All entries this test binary logs. Installed once at startup: async
 /// tests run concurrently, so swapping the global handler per test would
 /// race and leak entries between them.
-let entries : Array[@xlog.Entry] = []
+let entries : Array[@slog.Entry] = []
 
 ///|
 fn init {
-  @xlog.global().set_handler(MemoryHandler::{ entries, })
-  @xlog.global().set_level(@xlog.Trace)
+  @slog.global().set_handler(MemoryHandler::{ entries, })
+  @slog.global().set_level(@slog.Trace)
 }
 
 ///|
-fn field(entry : @xlog.Entry, name : String) -> Json? {
-  entry.fields.get(name)
+fn field(entry : @slog.Entry, name : String) -> Json? {
+  entry.attrs.get(name)
 }
 
 ///|
-fn entry_for(entries : Array[@xlog.Entry], path : String) -> @xlog.Entry? {
+fn entry_for(entries : Array[@slog.Entry], path : String) -> @slog.Entry? {
   for e in entries {
     if field(e, "url.path") is Some(String(p)) && p == path {
       return Some(e)
@@ -39,9 +39,9 @@ fn entry_for(entries : Array[@xlog.Entry], path : String) -> @xlog.Entry? {
 /// The middleware emits after `next` returns, which can lag the client's
 /// `http.get` — poll briefly instead of racing it.
 async fn wait_entry(
-  entries : Array[@xlog.Entry],
+  entries : Array[@slog.Entry],
   path : String,
-) -> @xlog.Entry? {
+) -> @slog.Entry? {
   for _ in 0..<50 {
     if entry_for(entries, path) is Some(e) {
       return Some(e)
@@ -73,7 +73,13 @@ async test "middleware logs access fields and handler errors" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
       ctx.add_middleware(@logging.middleware())
-      ctx.get("/ok", (_req, res) => res.send_text("ok"))
+      ctx.get("/ok", (req, res) => {
+        guard @logging.get_event(req) is Some(ev) else {
+          fail("expect a wide event on the request")
+        }
+        ev.set("user.id", "u42")
+        res.send_text("ok")
+      })
       ctx.get("/boom", (_req, _res) => fail("boom"))
     }),
   )
@@ -85,7 +91,8 @@ async test "middleware logs access fields and handler errors" {
   guard wait_entry(entries, "/ok") is Some(ok) else {
     fail("expect an access entry for /ok")
   }
-  assert_true(ok.level == @xlog.Info)
+  assert_true(ok.level == @slog.Info)
+  assert_eq(field(ok, "user.id"), Some(Json::string("u42")))
   assert_eq(field(ok, "http.request.method"), Some(Json::string("GET")))
   assert_eq(field(ok, "http.response.status_code"), Some(Json::number(200.0)))
   guard field(ok, "http.server.request.duration") is Some(Number(_, ..)) else {
@@ -94,8 +101,10 @@ async test "middleware logs access fields and handler errors" {
   guard wait_entry(entries, "/boom") is Some(boom) else {
     fail("expect an error entry for /boom")
   }
-  assert_true(boom.level == @xlog.Error)
-  guard field(boom, "error") is Some(String(msg)) && msg.contains("boom") else {
+  assert_true(boom.level == @slog.Error)
+  assert_eq(field(boom, "error"), Some(Json::boolean(true)))
+  guard field(boom, "exception.message") is Some(String(msg)) &&
+    msg.contains("boom") else {
     fail("expect the propagated error in the entry")
   }
 }
@@ -118,11 +127,11 @@ async test "middleware redacts presign token paths and logs 5xx at error" {
   guard wait_entry(entries, "/_files/put/[FILTERED]") is Some(entry) else {
     fail("expect a redacted access entry")
   }
-  assert_true(entry.level == @xlog.Info)
+  assert_true(entry.level == @slog.Info)
   guard wait_entry(entries, "/sorry") is Some(entry) else {
     fail("expect an access entry for /sorry")
   }
-  assert_true(entry.level == @xlog.Error)
+  assert_true(entry.level == @slog.Error)
 }
 
 ///|

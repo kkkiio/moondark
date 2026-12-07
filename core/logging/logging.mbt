@@ -1,4 +1,29 @@
 ///|
+extenum @moonback.TypedBox += {
+  LogEvent(@wideevent.WideEvent)
+}
+
+///|
+let event_key : @moonback.TypedKey[@wideevent.WideEvent] = TypedKey(
+  box=id => LogEvent(id),
+  unbox=err => {
+    match err {
+      LogEvent(ev) => Some(ev)
+      _ => None
+    }
+  },
+)
+
+///|
+/// The wide event of the in-flight request, created by `middleware` —
+/// call `ev.set("user.id", ...)` as dimensions become known and they
+/// end up on the single canonical log line emitted at the end of the
+/// request. `None` when `logging.middleware` is not installed.
+pub fn get_event(req : @moonback.Request) -> @wideevent.WideEvent? {
+  req.ctx.get_userdata(event_key)
+}
+
+///|
 /// Query-string logging policy for `middleware`: presign tokens, OAuth
 /// `code`/`state` and other credentials routinely travel in `?query`,
 /// so values are redacted Rails-`filter_parameters`-style by default.
@@ -52,6 +77,8 @@ pub fn middleware(
   @moonback.Middleware(next => {
     (req, res) => {
       let start = @env.now()
+      let event = @wideevent.WideEvent::new()
+      req.ctx.set_userdata(event_key, event)
       let mut status = 0
       let outcome : Result[Unit, Error] = Ok(
         next(req, (code, headers) => {
@@ -63,47 +90,41 @@ pub fn middleware(
       }
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
-      let emit = (ev : @xlog.Event, error : String?) => {
-        ev.write_object_begin()
-        ev.write_object_field("http.request.method", method_name(req.meth))
-        ev.write_object_field("url.path", redact_path(req.path, path_redact[:]))
-        ev.write_object_field("http.response.status_code", status)
-        ev.write_object_field("http.server.request.duration", duration)
+      // Base fields are written last so they win key collisions over
+      // handler-set dimensions.
+      let build_attrs = (error : Error?) => {
+        event.set("http.request.method", method_name(req.meth))
+        event.set("url.path", redact_path(req.path, path_redact[:]))
+        event.set("http.response.status_code", status)
+        event.set("http.server.request.duration", duration)
         match query {
           Full(redact~) =>
             if req.search is Some(search) && !search.is_empty() {
-              ev.write_object_field(
-                "url.query",
-                redact_query(req.query(), redact[:]),
-              )
+              event.set("url.query", redact_query(req.query(), redact[:]))
             }
           None => ()
         }
         if req.ip() is Some(ip) {
-          ev.write_object_field("client.address", ip.to_owned())
+          event.set("client.address", ip.to_owned())
         }
         if req.headers.get("user-agent") is Some(ua) {
-          ev.write_object_field("user_agent.original", ua.to_owned())
+          event.set("user_agent.original", ua.to_owned())
         }
         if error is Some(e) {
-          ev.write_object_field("error", e)
+          event.error(e)
         }
-        ev.write_object_end()
+        event.to_json()
       }
       match outcome {
         Err(e) => {
-          if @xlog.error(category~) is Some(ev) {
-            emit(ev, Some(e.to_string()))
-          }
+          @slog.error("http request", category~, attrs=build_attrs(Some(e)))
           raise e
         }
         Ok(_) =>
           if status >= 500 {
-            if @xlog.error(category~) is Some(ev) {
-              emit(ev, None)
-            }
-          } else if @xlog.info(category~) is Some(ev) {
-            emit(ev, None)
+            @slog.error("http request", category~, attrs=build_attrs(None))
+          } else {
+            @slog.info("http request", category~, attrs=build_attrs(None))
           }
       }
     }

@@ -5,7 +5,7 @@ import {
   "moonbitlang/async/fs",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 // Embed the bookkeeping DDL templates: bookkeeping.<dialect>.sql is

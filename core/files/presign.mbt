@@ -117,39 +117,40 @@ fn Presigner::verify(
   let payload = self.signer.loads(token.to_owned()) catch {
     e => {
       let e : Error = e
-      @xlog.warn(category="moondark.files") <? { "error": e.to_string() }
+      @slog.warn(
+        "presign token decode failed",
+        category="moondark.files",
+        attrs=({ "error": e.to_string() } : Json),
+      )
       return None
     }
   }
   guard payload is Object(obj) else {
-    @xlog.debug(category="moondark.files") <?
-      { "message": "presign payload is not an object" }
+    @slog.debug("presign payload is not an object", category="moondark.files")
     return None
   }
   guard obj.get("m") is Some(String(m)) && m == want else {
-    @xlog.debug(category="moondark.files") <?
-      { "message": "presign token used for the wrong route" }
+    @slog.debug(
+      "presign token used for the wrong route",
+      category="moondark.files",
+    )
     return None
   }
   guard obj.get("k") is Some(String(key)) else {
-    @xlog.debug(category="moondark.files") <?
-      { "message": "presign payload missing key" }
+    @slog.debug("presign payload missing key", category="moondark.files")
     return None
   }
   guard obj.get("exp") is Some(Number(exp, ..)) else {
-    @xlog.debug(category="moondark.files") <?
-      { "message": "presign payload missing exp" }
+    @slog.debug("presign payload missing exp", category="moondark.files")
     return None
   }
   guard (self.now)() <= exp.to_int64() else {
-    @xlog.debug(category="moondark.files") <?
-      { "message": "presign token expired" }
+    @slog.debug("presign token expired", category="moondark.files")
     return None
   }
   check_key(key) catch {
     _ => {
-      @xlog.debug(category="moondark.files") <?
-        { "message": "presign payload key rejected" }
+      @slog.debug("presign payload key rejected", category="moondark.files")
       return None
     }
   }

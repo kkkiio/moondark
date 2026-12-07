@@ -1,0 +1,24 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "KKKIIO/moondark/wideevent"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct WideEvent {
+  attrs : Map[String, @json.Json]
+}
+pub fn WideEvent::error(Self, Error) -> Unit
+pub fn WideEvent::get(Self, String) -> @json.Json?
+pub fn WideEvent::new() -> Self
+pub fn[T : @json.ToJson] WideEvent::set(Self, String, T) -> Unit
+pub fn WideEvent::to_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits

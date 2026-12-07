@@ -1,27 +1,26 @@
 ///|
 priv struct RetryLogHandler {
-  entries : Array[@xlog.Entry]
+  entries : Array[@slog.Entry]
 }
 
 ///|
-impl @xlog.Handler for RetryLogHandler with fn handle(self, entry) {
+impl @slog.Handler for RetryLogHandler with fn handle(self, entry) {
   self.entries.push(entry)
 }
 
 ///|
-let retry_entries : Array[@xlog.Entry] = []
+let retry_entries : Array[@slog.Entry] = []
 
 ///|
 fn init {
-  @xlog.global().set_handler(RetryLogHandler::{ entries: retry_entries, })
-  @xlog.global().set_level(@xlog.Trace)
+  @slog.global().set_handler(RetryLogHandler::{ entries: retry_entries, })
+  @slog.global().set_level(@slog.Trace)
 }
 
 ///|
-fn logs_for(cause : String) -> Array[@xlog.Entry] {
+fn logs_for(cause : String) -> Array[@slog.Entry] {
   retry_entries.filter(entry => {
-    entry.fields.get("error") is Some(String(message)) &&
-    message.contains(cause)
+    entry.attrs.get("error") is Some(String(message)) && message.contains(cause)
   })
 }
 
@@ -34,13 +33,10 @@ fn check_retry_log(
   let entries = logs_for(cause)
   assert_eq(entries.length(), count)
   for index, entry in entries {
-    assert_true(entry.level == @xlog.Warn)
+    assert_true(entry.level == @slog.Warn)
     assert_eq(entry.category, Some("moondark.database"))
-    assert_eq(entry.fields.get("attempt"), Some(Json(index + 1)))
-    guard entry.fields.get("message") is Some(String(actual)) else {
-      fail("missing retry message")
-    }
-    assert_true(actual.contains(message))
+    assert_eq(entry.attrs.get("attempt"), Some(Json(index + 1)))
+    assert_true(entry.message.contains(message))
   }
 }
 

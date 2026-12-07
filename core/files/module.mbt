@@ -58,7 +58,11 @@ async fn handle_put(
   }
   let reader = req.body.reader() catch {
     e => {
-      @xlog.debug(category="moondark.files") <? { "error": e.to_string() }
+      @slog.debug(
+        "request body unreadable",
+        category="moondark.files",
+        attrs=({ "error": e.to_string() } : Json),
+      )
       return res.send_void(status=400)
     }
   }

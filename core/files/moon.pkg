@@ -10,7 +10,7 @@ import {
   "moonbitlang/core/env",
   "moonbitlang/x/encoding/percent",
   "moonbitlang/x/crypto",
-  "tonyfettes/xlog",
+  "KKKIIO/slog",
 }
 
 import {

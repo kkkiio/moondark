@@ -151,12 +151,11 @@ pub async fn Worker::run_once(self : Self) -> Bool {
   self.last_success = (self.now)()
   guard claimed is Some(result) else { return false }
   guard self.tasks.get(result.task_name) is Some(task) else {
-    @xlog.warn(category="moondark.tasks") <?
-      {
-        "message": "unknown task claimed, marking failed",
-        "task": result.task_name,
-        "worker": self.id,
-      }
+    @slog.warn(
+      "unknown task claimed, marking failed",
+      category="moondark.tasks",
+      attrs=({ "task": result.task_name, "worker": self.id } : Json),
+    )
     self.store.save(TaskResult::{
       ..result,
       status: Failed,
@@ -171,13 +170,55 @@ pub async fn Worker::run_once(self : Self) -> Bool {
     })
     return true
   }
-  let context = TaskContext::{ task_result: result, attempt: result.attempts, }
+  let event = @wideevent.WideEvent::new()
+  let context = TaskContext::{
+    task_result: result,
+    attempt: result.attempts,
+    event,
+  }
   self.executing = true
   defer {
     self.executing = false
   }
+  let start = (self.now)()
   let outcome : Result[Json, Error] = Ok((task.func)(context, result.args)) catch {
     e => Err(e)
+  }
+  // One canonical log line per attempt: worker-known dimensions plus
+  // whatever the task function set on `context.event`.
+  event.set("task.name", result.task_name)
+  event.set("task.id", result.id)
+  event.set("task.enqueued_at", result.enqueued_at)
+  event.set("attempt", result.attempts)
+  event.set("worker", self.id)
+  event.set("duration", ((self.now)() - start).to_double() / 1000.0)
+  match outcome {
+    Ok(_) => {
+      event.set("outcome", "success")
+      @slog.info(
+        "task executed",
+        category="moondark.tasks",
+        attrs=event.to_json(),
+      )
+    }
+    Err(e) => {
+      event.error(e)
+      if result.attempts < result.max_attempts {
+        event.set("outcome", "retry")
+        @slog.warn(
+          "task executed",
+          category="moondark.tasks",
+          attrs=event.to_json(),
+        )
+      } else {
+        event.set("outcome", "dead")
+        @slog.error(
+          "task executed",
+          category="moondark.tasks",
+          attrs=event.to_json(),
+        )
+      }
+    }
   }
   let finished = match outcome {
     Ok(value) =>
@@ -188,13 +229,6 @@ pub async fn Worker::run_once(self : Self) -> Bool {
         finished_at: Some((self.now)()),
       }
     Err(e) => {
-      @xlog.warn(category="moondark.tasks") <?
-        {
-          "error": e.to_string(),
-          "task": result.task_name,
-          "attempt": result.attempts,
-          "worker": self.id,
-        }
       let errors = [
         ..result.errors,
         TaskError::{ exception: e.to_string(), traceback: "", },
@@ -221,13 +255,13 @@ pub async fn Worker::run_once(self : Self) -> Bool {
     e => Err(e)
   }
   if saved is Err(e) {
-    @xlog.warn(category="moondark.tasks") <?
-      {
-        "message": "save failed after task executed; it may run again",
-        "error": e.to_string(),
-        "task": result.task_name,
-        "worker": self.id,
-      }
+    @slog.warn(
+      "save failed after task executed; it may run again",
+      category="moondark.tasks",
+      attrs=(
+        { "error": e.to_string(), "task": result.task_name, "worker": self.id } :
+        Json),
+    )
     raise e
   }
   self.last_success = (self.now)()
@@ -259,12 +293,12 @@ pub async fn Worker::run(self : Self) -> Unit {
       Ok(ran) => {
         if failures > 0 {
           if self.unhealthy_logged {
-            @xlog.info(category="moondark.tasks") <?
-              {
-                "message": "task store recovered",
-                "worker": self.id,
-                "consecutive_failures": failures,
-              }
+            @slog.info(
+              "task store recovered",
+              category="moondark.tasks",
+              attrs=(
+                { "worker": self.id, "consecutive_failures": failures } : Json),
+            )
           }
           failures = 0
           self.unhealthy_logged = false
@@ -275,22 +309,29 @@ pub async fn Worker::run(self : Self) -> Unit {
       }
       Err(e) => {
         failures += 1
-        @xlog.warn(category="moondark.tasks") <?
-          {
-            "error": e.to_string(),
-            "worker": self.id,
-            "consecutive_failures": failures,
-          }
+        @slog.warn(
+          "task store poll failed",
+          category="moondark.tasks",
+          attrs=(
+            {
+              "error": e.to_string(),
+              "worker": self.id,
+              "consecutive_failures": failures,
+            } : Json),
+        )
         if !self.unhealthy_logged &&
           (self.now)() - self.last_success > self.unhealthy_after {
           self.unhealthy_logged = true
-          @xlog.error(category="moondark.tasks") <?
-            {
-              "message": "task store unavailable",
-              "error": e.to_string(),
-              "worker": self.id,
-              "last_success": self.last_success,
-            }
+          @slog.error(
+            "task store unavailable",
+            category="moondark.tasks",
+            attrs=(
+              {
+                "error": e.to_string(),
+                "worker": self.id,
+                "last_success": self.last_success,
+              } : Json),
+          )
         }
         let shift = if failures > 8 { 8 } else { failures }
         let delay = self.poll_interval.to_int64() * (1L << shift)

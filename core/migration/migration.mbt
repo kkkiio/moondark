@@ -321,22 +321,21 @@ pub async fn Migrator::bootstrap(
       if use_tx {
         ignore(self.conn.execute("ROLLBACK")) catch {
           re =>
-            @xlog.warn(category="moondark.migration") <?
-              {
-                "error": re.to_string(),
-                "migration": "bootstrap",
-                "message": "ROLLBACK failed",
-              }
+            @slog.warn(
+              "ROLLBACK failed",
+              category="moondark.migration",
+              attrs=(
+                { "error": re.to_string(), "migration": "bootstrap" } : Json),
+            )
         }
       }
       self.finish_record(rec_id, "failed", e.to_string(), started_ms) catch {
         fe =>
-          @xlog.warn(category="moondark.migration") <?
-            {
-              "error": fe.to_string(),
-              "migration": "bootstrap",
-              "message": "records write failed",
-            }
+          @slog.warn(
+            "records write failed",
+            category="moondark.migration",
+            attrs=({ "error": fe.to_string(), "migration": "bootstrap" } : Json),
+          )
       }
       raise e
     }
@@ -375,22 +374,20 @@ async fn Migrator::apply(self : Migrator, mig : Migration) -> Unit {
       if mig.use_tx() {
         ignore(self.conn.execute("ROLLBACK")) catch {
           re =>
-            @xlog.warn(category="moondark.migration") <?
-              {
-                "error": re.to_string(),
-                "migration": name,
-                "message": "ROLLBACK failed",
-              }
+            @slog.warn(
+              "ROLLBACK failed",
+              category="moondark.migration",
+              attrs=({ "error": re.to_string(), "migration": name } : Json),
+            )
         }
       }
       self.finish_record(rec_id, "failed", e.to_string(), started_ms) catch {
         fe =>
-          @xlog.warn(category="moondark.migration") <?
-            {
-              "error": fe.to_string(),
-              "migration": name,
-              "message": "records write failed",
-            }
+          @slog.warn(
+            "records write failed",
+            category="moondark.migration",
+            attrs=({ "error": fe.to_string(), "migration": name } : Json),
+          )
       }
       raise ApplyFailed(name~, e)
     }
