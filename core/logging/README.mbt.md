@@ -24,5 +24,5 @@ ctx.add_middleware(@logging.middleware())
 - `?query` 里的 `token`/`code`/`state` 等敏感参数默认脱敏为
   `[FILTERED]`（`QueryLog::Full`），`QueryLog::None` 完全不打。
 
-日志输出走 `tonyfettes/xlog` 的 global logger，应用在 main 里配置
-`MOON_XLOG` 或 `set_handler`/`set_level`。约定见 `docs/logging.md`。
+日志输出走 `KKKIIO/slog` 的 global logger，应用在 main 里配置
+`MOON_SLOG` 或 `set_handler`/`set_level`。约定见 `docs/logging.md`。

@@ -187,7 +187,16 @@ pub async fn Worker::run_once(self : Self) -> Bool {
         finished_at: Some((self.now)()),
       }
     Err(e) => {
-      @slog.warn(
+      // Retriable failures are transient noise; exhausting the budget
+      // means the task is really dead — error, per the alerting hygiene
+      // rule that error == needs a human.
+      let level = if result.attempts < result.max_attempts {
+        @slog.Warn
+      } else {
+        @slog.Error
+      }
+      @slog.log(
+        level,
         "task execution failed",
         category="moondark.tasks",
         attrs=(
