@@ -94,6 +94,10 @@ pub(all) struct TaskContext {
   task_result : TaskResult
   /// the current attempt number, 1-based.
   attempt : Int32
+  /// the wide event of this attempt — `set` dimensions as they
+  /// become known; the worker emits one canonical log line per
+  /// attempt with them.
+  event : @wideevent.WideEvent
 }
 
 ///|

@@ -1,6 +1,7 @@
 supported_targets = "native"
 
 import {
+  "KKKIIO/moondark/wideevent",
   "moonbitlang/moonback",
   "moonbitlang/async/http",
   "moonbitlang/core/env",

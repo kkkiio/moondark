@@ -30,3 +30,23 @@ async test {
   })
 }
 ```
+
+## Observability
+
+The worker emits one canonical log line per attempt (`category="moondark.tasks"`,
+message `"task executed"`) with `task.name`/`task.id`/`attempt`/`worker`/
+`duration`/`outcome` — `info` on success, `warn` while retries remain,
+`error` when the budget is exhausted. Task functions add their own
+dimensions through `ctx.event`:
+
+```mbt check
+///|
+async test {
+  let def : @tasks.Task[Json] = @tasks.Task::new(name="charge")
+  let handler = def.bind((ctx, args) => {
+    ctx.event.set("order.id", "o42")
+    Json::object({})
+  })
+  ignore(handler)
+}
+```

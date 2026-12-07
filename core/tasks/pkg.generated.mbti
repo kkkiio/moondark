@@ -3,6 +3,7 @@ package "KKKIIO/moondark/tasks"
 
 import {
   "KKKIIO/moondark/database",
+  "KKKIIO/moondark/wideevent",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
 }
@@ -47,6 +48,7 @@ pub(all) struct TaskArgs {
 pub(all) struct TaskContext {
   task_result : TaskResult
   attempt : Int32
+  event : @wideevent.WideEvent
 }
 
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
