@@ -1,29 +1,4 @@
 ///|
-extenum @moonback.TypedBox += {
-  LogEvent(@wideevent.WideEvent)
-}
-
-///|
-let event_key : @moonback.TypedKey[@wideevent.WideEvent] = TypedKey(
-  box=id => LogEvent(id),
-  unbox=err => {
-    match err {
-      LogEvent(ev) => Some(ev)
-      _ => None
-    }
-  },
-)
-
-///|
-/// The wide event of the in-flight request, created by `middleware` —
-/// call `ev.set("user.id", ...)` as dimensions become known and they
-/// end up on the single canonical log line emitted at the end of the
-/// request. `None` when `logging.middleware` is not installed.
-pub fn get_event(req : @moonback.Request) -> @wideevent.WideEvent? {
-  req.ctx.get_userdata(event_key)
-}
-
-///|
 /// Query-string logging policy for `middleware`: presign tokens, OAuth
 /// `code`/`state` and other credentials routinely travel in `?query`,
 /// so values are redacted Rails-`filter_parameters`-style by default.
@@ -77,8 +52,6 @@ pub fn middleware(
   @moonback.Middleware(next => {
     (req, res) => {
       let start = @env.now()
-      let event = @wideevent.WideEvent::new()
-      req.ctx.set_userdata(event_key, event)
       let mut status = 0
       let outcome : Result[Unit, Error] = Ok(
         next(req, (code, headers) => {
@@ -90,34 +63,38 @@ pub fn middleware(
       }
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
-      // Base fields are written last so they win key collisions over
-      // handler-set dimensions.
-      let build_attrs = (error : Error?) => {
-        event.set("http.request.method", method_name(req.meth))
-        event.set("url.path", redact_path(req.path, path_redact[:]))
-        event.set("http.response.status_code", status)
-        event.set("http.server.request.duration", duration)
+      let build_attrs = (error : String?) => {
+        let attrs : Map[String, Json] = {
+          "http.request.method": Json(method_name(req.meth)),
+          "url.path": Json(redact_path(req.path, path_redact[:])),
+          "http.response.status_code": Json(status),
+          "http.server.request.duration": Json(duration),
+        }
         match query {
           Full(redact~) =>
             if req.search is Some(search) && !search.is_empty() {
-              event.set("url.query", redact_query(req.query(), redact[:]))
+              attrs["url.query"] = Json(redact_query(req.query(), redact[:]))
             }
           None => ()
         }
         if req.ip() is Some(ip) {
-          event.set("client.address", ip.to_owned())
+          attrs["client.address"] = Json(ip.to_owned())
         }
         if req.headers.get("user-agent") is Some(ua) {
-          event.set("user_agent.original", ua.to_owned())
+          attrs["user_agent.original"] = Json(ua.to_owned())
         }
         if error is Some(e) {
-          event.error(e)
+          attrs["error"] = Json(e)
         }
-        event.to_json()
+        Json::object(attrs)
       }
       match outcome {
         Err(e) => {
-          @slog.error("http request", category~, attrs=build_attrs(Some(e)))
+          @slog.error(
+            "http request",
+            category~,
+            attrs=build_attrs(Some(e.to_string())),
+          )
           raise e
         }
         Ok(_) =>

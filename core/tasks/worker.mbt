@@ -170,55 +170,13 @@ pub async fn Worker::run_once(self : Self) -> Bool {
     })
     return true
   }
-  let event = @wideevent.WideEvent::new()
-  let context = TaskContext::{
-    task_result: result,
-    attempt: result.attempts,
-    event,
-  }
+  let context = TaskContext::{ task_result: result, attempt: result.attempts, }
   self.executing = true
   defer {
     self.executing = false
   }
-  let start = (self.now)()
   let outcome : Result[Json, Error] = Ok((task.func)(context, result.args)) catch {
     e => Err(e)
-  }
-  // One canonical log line per attempt: worker-known dimensions plus
-  // whatever the task function set on `context.event`.
-  event.set("task.name", result.task_name)
-  event.set("task.id", result.id)
-  event.set("task.enqueued_at", result.enqueued_at)
-  event.set("attempt", result.attempts)
-  event.set("worker", self.id)
-  event.set("duration", ((self.now)() - start).to_double() / 1000.0)
-  match outcome {
-    Ok(_) => {
-      event.set("outcome", "success")
-      @slog.info(
-        "task executed",
-        category="moondark.tasks",
-        attrs=event.to_json(),
-      )
-    }
-    Err(e) => {
-      event.error(e)
-      if result.attempts < result.max_attempts {
-        event.set("outcome", "retry")
-        @slog.warn(
-          "task executed",
-          category="moondark.tasks",
-          attrs=event.to_json(),
-        )
-      } else {
-        event.set("outcome", "dead")
-        @slog.error(
-          "task executed",
-          category="moondark.tasks",
-          attrs=event.to_json(),
-        )
-      }
-    }
   }
   let finished = match outcome {
     Ok(value) =>
@@ -229,6 +187,17 @@ pub async fn Worker::run_once(self : Self) -> Bool {
         finished_at: Some((self.now)()),
       }
     Err(e) => {
+      @slog.warn(
+        "task execution failed",
+        category="moondark.tasks",
+        attrs=(
+          {
+            "error": e.to_string(),
+            "task": result.task_name,
+            "attempt": result.attempts,
+            "worker": self.id,
+          } : Json),
+      )
       let errors = [
         ..result.errors,
         TaskError::{ exception: e.to_string(), traceback: "", },
