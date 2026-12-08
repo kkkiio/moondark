@@ -20,8 +20,10 @@ let tags_key : @moonback.TypedKey[Map[String, Json]] = TypedKey(
 /// `middleware` emits when the request ends — e.g.
 /// `tag(req, "user.id", user_id)` after authentication.
 ///
-/// Best-effort like the rest of the logging pipeline: without
-/// `middleware` installed the dimensions are simply never drained.
+/// Base fields written by the middleware (`http.*`, `url.*` etc.) win
+/// key collisions over tagged dimensions. Best-effort like the rest of
+/// the logging pipeline: without `middleware` installed the dimensions
+/// are simply never drained.
 pub fn[T : ToJson] tag(
   req : @moonback.Request,
   key : String,
@@ -105,9 +107,6 @@ pub fn middleware(
       }
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
-      // Dimensions tagged during the request share the map with the
-      // base fields; base fields are written at drain time and win
-      // key collisions.
       let build_attrs = (error : String?) => {
         let attrs = match req.ctx.get_userdata(tags_key) {
           Some(t) => t

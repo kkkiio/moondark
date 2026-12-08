@@ -17,7 +17,7 @@ async fn main {
     key="app-secret",
   )
   let app = @moonback.App(ctx => {
-    ctx.add_middleware(@logging.middleware())
+    ctx.add_middleware(@requestlog.middleware())
     ctx.add_middleware(@csrf.middleware())
     ctx.add_middleware(@sessions.middleware(@sessions.MemorySessionStore()))
     ctx.use_(files.routes())

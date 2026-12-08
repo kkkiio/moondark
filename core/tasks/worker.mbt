@@ -183,10 +183,6 @@ pub async fn Worker::run_once(self : Self) -> Bool {
   let outcome : Result[Json, Error] = Ok((task.func)(context, result.args)) catch {
     e => Err(e)
   }
-  // One canonical log line per attempt: base fields plus whatever the
-  // task function tagged. Base fields are written at drain time and
-  // win key collisions; retriable failures are warn, exhaustion is
-  // error per the alerting hygiene rule that error == needs a human.
   let tags = context.tags
   tags["task"] = Json(result.task_name)
   tags["attempt"] = Json(result.attempts)
