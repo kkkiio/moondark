@@ -256,7 +256,11 @@ pub async fn Worker::run_once(self : Self) -> Bool {
 ///|
 /// Poll-execute loop: drain the queue, sleep `poll_interval`, repeat.
 /// Runs until cancelled — spawn it on a task group and cancel the
-/// group to stop it.
+/// group to stop it:
+///
+/// ```moonbit nocheck
+/// group.spawn_bg(no_wait=true, () => worker.run())
+/// ```
 ///
 /// Store failures do not kill the worker: it warns, backs off
 /// exponentially, and keeps polling. A sustained outage past

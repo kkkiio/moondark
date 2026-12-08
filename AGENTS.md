@@ -104,6 +104,7 @@ MoonDark 是基于 MoonBack 的 MoonBit 后端框架（功能参考 [Django](htt
 API docs comments 写：
 
 - 一句话用途
+- 示例
 - 参数含义
 - 返回值含义
 - 边界条件/异常情况
