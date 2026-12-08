@@ -256,18 +256,12 @@ pub async fn Worker::run_once(self : Self) -> Bool {
 ///|
 /// Poll-execute loop: drain the queue, sleep `poll_interval`, repeat.
 /// Runs until cancelled — spawn it on a task group and cancel the
-/// group (or the task) to stop it:
+/// group to stop it.
 ///
-/// ```moonbit nocheck
-/// group.spawn_bg(no_wait=true, () => worker.run())
-/// ```
-///
-/// Store failures (`claim`/`save` raising) do **not** kill the worker:
-/// it warns, backs off exponentially (capped at 30s), and keeps
-/// polling — a blip must not become a dead queue. A sustained outage
-/// past `unhealthy_after` emits one `error` and flips `is_healthy`,
-/// which is the signal a `/healthz` probe should report; recovery is
-/// logged at `info`.
+/// Store failures do not kill the worker: it warns, backs off
+/// exponentially, and keeps polling. A sustained outage past
+/// `unhealthy_after` emits one `error` and flips `is_healthy`;
+/// recovery logs at `info`.
 pub async fn Worker::run(self : Self) -> Unit {
   let mut failures = 0
   while true {

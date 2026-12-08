@@ -15,15 +15,11 @@ let tags_key : @moonback.TypedKey[Map[String, Json]] = TypedKey(
 )
 
 ///|
-/// Attach dimension `key` to the current request's unit of work.
-/// Dimensions set here land on the single canonical log line that
-/// `middleware` emits when the request ends — e.g.
-/// `tag(req, "user.id", user_id)` after authentication.
-///
-/// Base fields written by the middleware (`http.*`, `url.*` etc.) win
-/// key collisions over tagged dimensions. Best-effort like the rest of
-/// the logging pipeline: without `middleware` installed the dimensions
-/// are simply never drained.
+/// Attach dimension `key` to the current request, drained onto the
+/// canonical log line `middleware` emits when the request ends — e.g.
+/// `tag(req, "user.id", user_id)`. Base fields (`http.*`, `url.*`)
+/// win key collisions. Without `middleware` installed dimensions are
+/// never drained.
 pub fn[T : ToJson] tag(
   req : @moonback.Request,
   key : String,
@@ -65,29 +61,24 @@ pub let default_query_redact : Array[String] = [
 ]
 
 ///|
-/// Access-log + error-log middleware: register **first** (outermost) so
-/// it also catches errors raised by the other middlewares downstream.
-/// Emits one canonical log line per request — base fields plus whatever
-/// dimensions handlers attached with `tag`.
+/// Access-log + error-log middleware emitting one canonical log line
+/// per request: OTel HTTP semconv base fields plus dimensions handlers
+/// attached with `tag`. Register **first** (outermost) so it also
+/// catches errors raised downstream.
 ///
-/// - success: one `info` entry per request with OTel HTTP semconv fields
-///   (`http.request.method`, `url.path`, `http.response.status_code`,
-///   `http.server.request.duration` seconds, `client.address`,
-///   `user_agent.original`, plus `url.query` per the `query` policy);
-///   a completed 5xx response logs at `error` even without a raise —
-///   a handler answering 500 is a server failure either way;
-/// - raise: one `error` entry carrying the propagated error, then
-///   re-raises so moonback's `handle_request` still answers the bare
-///   500 — the error would otherwise be swallowed unobserved
-///   (moonbitlang/moonback#7). `status_code` 0 means the handler never
-///   started writing a response.
+/// Success logs at `info`; a completed 5xx or a raised error logs at
+/// `error` — raises are re-raised so moonback still answers 500, and
+/// `status_code` 0 means the handler never started a response.
+///
+/// - `category`: log category, default `moondark.http`
+/// - `query`: query-string redaction policy, default `Full` with
+///   `default_query_redact`
+/// - `path_redact`: prefixes whose final path segment logs as
+///   `[FILTERED]` (presign capability tokens), default `/_files`;
+///   keep in sync with `Presigner`'s `url_prefix`
 ///
 /// `moonback` exposes no route template, so `url.path` is the concrete
-/// path — beware cardinality on id-bearing routes. Presigned file URLs
-/// put a capability token in the last path segment; `path_redact`
-/// lists prefixes whose final segment logs as `[FILTERED]` and
-/// defaults to the files module's presign prefix. Keep it in sync
-/// when `Presigner` is built with a custom `url_prefix`.
+/// path — beware cardinality on id-bearing routes.
 pub fn middleware(
   category~ : String = "moondark.http",
   query~ : QueryLog = Full(redact=default_query_redact),

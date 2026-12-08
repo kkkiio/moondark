@@ -100,11 +100,10 @@ pub(all) struct TaskContext {
 }
 
 ///|
-/// Attach dimension `key` to the current attempt's unit of work —
-/// e.g. `ctx.tag("order.id", order_id)` — so it lands on the single
-/// log line the worker emits when the attempt ends. Base fields
-/// written by the worker (`task`/`attempt`/`worker`/`duration`/
-/// `error`) win key collisions over tagged dimensions.
+/// Attach dimension `key` to the current attempt, drained onto the
+/// log line the worker emits when the attempt ends — e.g.
+/// `ctx.tag("order.id", order_id)`. Base fields (`task`/`attempt`/
+/// `worker`/`duration`/`error`) win key collisions.
 pub fn[T : ToJson] TaskContext::tag(
   self : TaskContext,
   key : String,
