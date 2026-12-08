@@ -170,14 +170,45 @@ pub async fn Worker::run_once(self : Self) -> Bool {
     })
     return true
   }
-  let context = TaskContext::{ task_result: result, attempt: result.attempts, }
+  let context = TaskContext::{
+    task_result: result,
+    attempt: result.attempts,
+    tags: Map([]),
+  }
   self.executing = true
   defer {
     self.executing = false
   }
+  let start = (self.now)()
   let outcome : Result[Json, Error] = Ok((task.func)(context, result.args)) catch {
     e => Err(e)
   }
+  // One canonical log line per attempt: base fields plus whatever the
+  // task function tagged. Base fields are written at drain time and
+  // win key collisions; retriable failures are warn, exhaustion is
+  // error per the alerting hygiene rule that error == needs a human.
+  let tags = context.tags
+  tags["task"] = Json(result.task_name)
+  tags["attempt"] = Json(result.attempts)
+  tags["worker"] = Json(self.id)
+  tags["duration"] = Json(((self.now)() - start).to_double() / 1000.0)
+  let level = match outcome {
+    Ok(_) => @slog.Info
+    Err(e) => {
+      tags["error"] = Json(e.to_string())
+      if result.attempts < result.max_attempts {
+        @slog.Warn
+      } else {
+        @slog.Error
+      }
+    }
+  }
+  @slog.log(
+    level,
+    "task executed",
+    category="moondark.tasks",
+    attrs=Json::object(tags),
+  )
   let finished = match outcome {
     Ok(value) =>
       TaskResult::{
@@ -187,26 +218,6 @@ pub async fn Worker::run_once(self : Self) -> Bool {
         finished_at: Some((self.now)()),
       }
     Err(e) => {
-      // Retriable failures are transient noise; exhausting the budget
-      // means the task is really dead — error, per the alerting hygiene
-      // rule that error == needs a human.
-      let level = if result.attempts < result.max_attempts {
-        @slog.Warn
-      } else {
-        @slog.Error
-      }
-      @slog.log(
-        level,
-        "task execution failed",
-        category="moondark.tasks",
-        attrs=(
-          {
-            "error": e.to_string(),
-            "task": result.task_name,
-            "attempt": result.attempts,
-            "worker": self.id,
-          } : Json),
-      )
       let errors = [
         ..result.errors,
         TaskError::{ exception: e.to_string(), traceback: "", },

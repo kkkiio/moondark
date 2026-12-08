@@ -47,7 +47,9 @@ pub(all) struct TaskArgs {
 pub(all) struct TaskContext {
   task_result : TaskResult
   attempt : Int32
+  tags : Map[String, @json.Json]
 }
+pub fn[T : @json.ToJson] TaskContext::tag(Self, String, T) -> Unit
 
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct TaskError {

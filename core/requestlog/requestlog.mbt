@@ -1,4 +1,44 @@
 ///|
+extenum @moonback.TypedBox += {
+  RequestTags(Map[String, Json])
+}
+
+///|
+let tags_key : @moonback.TypedKey[Map[String, Json]] = TypedKey(
+  box=id => RequestTags(id),
+  unbox=err => {
+    match err {
+      RequestTags(t) => Some(t)
+      _ => None
+    }
+  },
+)
+
+///|
+/// Attach dimension `key` to the current request's unit of work.
+/// Dimensions set here land on the single canonical log line that
+/// `middleware` emits when the request ends — e.g.
+/// `tag(req, "user.id", user_id)` after authentication.
+///
+/// Best-effort like the rest of the logging pipeline: without
+/// `middleware` installed the dimensions are simply never drained.
+pub fn[T : ToJson] tag(
+  req : @moonback.Request,
+  key : String,
+  value : T,
+) -> Unit {
+  let tags = match req.ctx.get_userdata(tags_key) {
+    Some(t) => t
+    None => {
+      let t : Map[String, Json] = Map([])
+      req.ctx.set_userdata(tags_key, t)
+      t
+    }
+  }
+  tags[key] = value.to_json()
+}
+
+///|
 /// Query-string logging policy for `middleware`: presign tokens, OAuth
 /// `code`/`state` and other credentials routinely travel in `?query`,
 /// so values are redacted Rails-`filter_parameters`-style by default.
@@ -25,6 +65,8 @@ pub let default_query_redact : Array[String] = [
 ///|
 /// Access-log + error-log middleware: register **first** (outermost) so
 /// it also catches errors raised by the other middlewares downstream.
+/// Emits one canonical log line per request — base fields plus whatever
+/// dimensions handlers attached with `tag`.
 ///
 /// - success: one `info` entry per request with OTel HTTP semconv fields
 ///   (`http.request.method`, `url.path`, `http.response.status_code`,
@@ -63,13 +105,18 @@ pub fn middleware(
       }
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
+      // Dimensions tagged during the request share the map with the
+      // base fields; base fields are written at drain time and win
+      // key collisions.
       let build_attrs = (error : String?) => {
-        let attrs : Map[String, Json] = {
-          "http.request.method": Json(method_name(req.meth)),
-          "url.path": Json(redact_path(req.path, path_redact[:])),
-          "http.response.status_code": Json(status),
-          "http.server.request.duration": Json(duration),
+        let attrs = match req.ctx.get_userdata(tags_key) {
+          Some(t) => t
+          None => Map([])
         }
+        attrs["http.request.method"] = Json(method_name(req.meth))
+        attrs["url.path"] = Json(redact_path(req.path, path_redact[:]))
+        attrs["http.response.status_code"] = Json(status)
+        attrs["http.server.request.duration"] = Json(duration)
         match query {
           Full(redact~) =>
             if req.search is Some(search) && !search.is_empty() {

@@ -1,8 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "KKKIIO/moondark/logging"
+package "KKKIIO/moondark/requestlog"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "moonbitlang/moonback",
 }
 
@@ -10,6 +11,8 @@ import {
 pub let default_query_redact : Array[String]
 
 pub fn middleware(category? : String, query? : QueryLog, path_redact? : Array[String]) -> @moonback.Middleware
+
+pub fn[T : @json.ToJson] tag(@moonback.Request, String, T) -> Unit
 
 // Errors
 

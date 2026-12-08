@@ -276,3 +276,75 @@ test "default backoff doubles to a cap" {
   assert_eq(@tasks.default_backoff(11), 600_000)
   assert_eq(@tasks.default_backoff(30), 600_000)
 }
+
+///|
+priv struct TaskLogHandler {
+  entries : Array[@slog.Entry]
+}
+
+///|
+impl @slog.Handler for TaskLogHandler with fn handle(self, entry) {
+  self.entries.push(entry)
+}
+
+///|
+let task_log_entries : Array[@slog.Entry] = []
+
+///|
+fn init {
+  @slog.global().set_handler(TaskLogHandler::{ entries: task_log_entries, })
+  @slog.global().set_level(@slog.Trace)
+}
+
+///|
+async test "worker emits one log line per attempt with base fields and tags" {
+  run_db((db, _connector) => {
+    let backend = @tasks.DummyBackend::new()
+    let def : @tasks.Task[Json] = @tasks.Task::new(
+      name="tagged",
+      max_attempts=2,
+    )
+    ignore(
+      db.with_transaction(tx => def.enqueue(backend, tx, args=Json::object({}))),
+    )
+    let handler = def.bind((ctx, _args : Json) => {
+      ctx.tag("order.id", "o42")
+      if ctx.attempt == 1 {
+        fail("boom")
+      }
+      Json::object({})
+    })
+    let worker = @tasks.Worker::new(
+      store=backend,
+      tasks=[handler],
+      now=() => 1000L,
+      backoff=_ => 0L,
+    )
+    // Filter by task name: other tests share the binary's entry array.
+    let tagged = () => {
+      task_log_entries.filter(e => {
+        e.attrs.get("task") == Some(Json::string("tagged"))
+      })
+    }
+    assert_true(worker.run_once())
+    guard tagged().get(0) is Some(first) else {
+      fail("expect a log line for the first attempt")
+    }
+    assert_true(first.level == @slog.Warn)
+    assert_eq(first.message, "task executed")
+    assert_eq(first.attrs.get("order.id"), Some(Json::string("o42")))
+    assert_eq(first.attrs.get("task"), Some(Json::string("tagged")))
+    assert_eq(first.attrs.get("attempt"), Some(Json::number(1.0)))
+    guard first.attrs.get("error") is Some(String(msg)) && msg.contains("boom") else {
+      fail("expect the failure on the attempt line")
+    }
+    // second attempt succeeds at info, without error
+    assert_true(worker.run_once())
+    guard tagged().get(1) is Some(second) else {
+      fail("expect a log line for the second attempt")
+    }
+    assert_true(second.level == @slog.Info)
+    assert_eq(second.attrs.get("order.id"), Some(Json::string("o42")))
+    assert_eq(second.attrs.get("error"), None)
+  })
+}

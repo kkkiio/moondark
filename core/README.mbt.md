@@ -60,7 +60,7 @@ moon add KKKIIO/moondark_postgresql
 | [`KKKIIO/moondark/tasks`](./tasks/README.mbt.md) | Transactional background task queue and concurrent worker | `Task`, `Worker`, `DBTaskBackend` |
 | [`KKKIIO/moondark/files`](./files/README.mbt.md) | File storage with content-addressed blobs and presigned URLs | `FileStore`, `CasFileStore`, `Catalog` |
 | [`KKKIIO/moondark/csrf`](./csrf/README.mbt.md) | Stateless `Sec-Fetch-Site` / `Origin` CSRF protection | `middleware`, `CrossOriginProtection` |
-| [`KKKIIO/moondark/logging`](./logging/README.mbt.md) | OTel-aligned access logging and error recovery middleware | `middleware`, `QueryLog` |
+| [`KKKIIO/moondark/requestlog`](./requestlog/README.mbt.md) | OTel-aligned access logging and error recovery middleware | `middleware`, `QueryLog` |
 | `KKKIIO/moondark/signing` | Timestamped HMAC cryptographic signing | `Signer`, `TimestampSigner` |
 
 ## Integration Modules
