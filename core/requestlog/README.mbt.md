@@ -1,12 +1,13 @@
 # moondark/requestlog
 
-请求级日志中间件：access log（OTel 字段）+ handler 错误兜底记录。
+Per-request logging middleware: access log with OTel fields plus error capture, one canonical log line per request.
 
 ## Quick Start
 
 ```mbt check
 ///|
-/// 第一个注册（最外层），才能覆盖其它 middleware 抛出的错误。
+/// Register first (outermost) so it also catches errors raised by
+/// downstream middlewares.
 pub fn logging_middleware() -> @moonback.Middleware {
   @requestlog.middleware()
 }
@@ -16,8 +17,7 @@ pub fn logging_middleware() -> @moonback.Middleware {
 ctx.add_middleware(@requestlog.middleware())
 ```
 
-每请求一条 canonical log line：base 字段之外，handler 执行中用
-`tag` 挂上的维度也合进同一条——
+Every request produces a single canonical log line: besides the base fields, dimensions attached with `tag` during the handler land on the same entry —
 
 ```mbt check
 ///|
@@ -26,13 +26,13 @@ pub fn handler(req : @moonback.Request) -> Unit {
 }
 ```
 
-- 成功请求：`info` 级一条，带 `http.request.method`、`url.path`、
-  `http.response.status_code`、`http.server.request.duration`、
-  `client.address`、`user_agent.original`；
-- handler 抛错：`error` 级一条（含 `error` 字段）后继续向上抛，
-  moonback 仍回 500；
-- `?query` 里的 `token`/`code`/`state` 等敏感参数默认脱敏为
-  `[FILTERED]`（`QueryLog::Full`），`QueryLog::None` 完全不打。
+- successful requests log one `info` entry with `http.request.method`,
+  `url.path`, `http.response.status_code`, `http.server.request.duration`,
+  `client.address`, `user_agent.original`;
+- a raised handler error logs one `error` entry (with an `error` field)
+  and re-raises, so moonback still answers 500;
+- sensitive `?query` parameters (`token`/`code`/`state` etc.) are redacted
+  to `[FILTERED]` by default (`QueryLog::Full`); `QueryLog::None` omits
+  the query string entirely.
 
-日志输出走 `KKKIIO/slog` 的 global logger，应用在 main 里配置
-`MOON_SLOG` 或 `set_handler`/`set_level`。约定见 `docs/logging.md`。
+Output goes through the `KKKIIO/slog` global logger — configure `MOON_SLOG` or `set_handler`/`set_level` in main. Conventions live in `docs/logging.md`.
