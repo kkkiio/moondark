@@ -13,43 +13,42 @@ MoonDark 是基于 MoonBack 的 MoonBit 后端框架（功能参考 [Django](htt
 ```text
 .
 ├── AGENTS.md
-├── README.md                     # 项目简介（面向用户）
-├── moon.work                     # 工作区成员
-├── justfile                      # check / fmt / test 快捷命令
-├── core/                         # 模块 KKKIIO/moondark（包路径省略 core/ 前缀）
-│   ├── moon.mod                  # 核心模块元数据与依赖
-│   ├── auth/                     # KKKIIO/moondark/auth：凭据存储、Auth、SessionAuth、SocialFlow
+├── README.md                     
+├── moon.work                     
+├── justfile                      
+├── core/                         
+│   ├── moon.mod                  
+│   ├── auth/                     
 │   │   ├── authtest/             # CredentialStore conformance test suite
 │   │   └── oauth2/               # OAuth2/OIDC 协议层：Provider、Identity
 │   ├── csrf/                     # 无状态 CSRF 防护（CrossOriginProtection、CSRF 中间件）
 │   ├── database/                 # 作用域连接池、事务与类型安全查询（DB、Conn、Transaction、RowStream）
-│   │   ├── driver/               # 驱动 trait：Driver、Connector、Conn、Stmt、Rows、Tx、Value
-│   │   └── databasetest/         # 测试用内存驱动（FakeConnector）
+│   │   ├── driver/               
+│   │   └── databasetest/         
 │   ├── files/                    # FileStore（presign_put/presign_get + put/get/delete）、CasFileStore（CAS 本地后端）、Catalog、直传路由
-│   │   └── filestest/            # FileStore conformance test suite
+│   │   └── filestest/            
 │   ├── logging/                  # 请求日志中间件：access log（OTel 字段 + query 脱敏）+ handler 错误兜底
 │   ├── migration/                # Migration、Migrator、版本目录/schema 文件加载
 │   ├── sessions/                 # Session、SessionStore、会话中间件、MemorySessionStore
-│   │   └── sessionstest/         # SessionStore conformance test suite
+│   │   └── sessionstest/         
 │   ├── signing/                  # 带时间戳签名
-│   ├── tasks/                    # 后台任务
-│   └── cmd/main/                 # 可执行入口（模板占位）
-├── sqlite/                       # 集成模块 KKKIIO/moondark_sqlite
-│   ├── auth/                     # SqliteCredentialStore（credentials 表）
-│   ├── database/                 # database 驱动、open_db；迁移在 SQLite 上的集成测试
-│   ├── files/                    # SqliteCatalog（file_objects 表）+ new_file_store
-│   ├── sessions/                 # SqliteSessionStore
-│   └── tasks/                    # SqliteTaskBackend：单语句 CAS UPDATE claim
-├── postgresql/                   # 集成模块 KKKIIO/moondark_postgresql
-│   ├── auth/                     # PostgresCredentialStore
-│   ├── files/                    # PostgresCatalog（file_objects 表）+ new_file_store
-│   ├── database/                 # database 驱动、open_db
-│   ├── sessions/                 # PostgresSessionStore
-│   └── tasks/                    # PostgresTaskBackend：FOR UPDATE SKIP LOCKED claim
-├── examples/todo/                # 示例应用 KKKIIO/moondark_example_todo：演示 migration 的典型接线
-├── docs/research/                # agent 撰写的调研文档（HTML）
-├── .agents/skills/               # 项目级 agent skills（如 write-snapshot-test）
-└── .scratch/                     # 已 gitignore，agent 临时实验目录
+│   └── tasks/                    # 后台任务
+├── sqlite/                       # Integration module for SQLite
+│   ├── auth/                     
+│   ├── database/                 
+│   ├── files/                    
+│   ├── sessions/                 
+│   └── tasks/                    
+├── postgresql/                   # Integration module for PostgreSQL
+│   ├── auth/                     
+│   ├── files/                    
+│   ├── database/                 
+│   ├── sessions/                 
+│   └── tasks/                    
+├── examples/todo/                
+├── docs/research/                # Agent-written research documents (HTML)
+├── .agents/skills/               # Project-level agent skills (e.g., write-snapshot-test)
+└── .scratch/                     # Git-ignored, agent temporary experiment directory
 ```
 
 ### Package Layout

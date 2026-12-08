@@ -47,11 +47,7 @@ category 用模块路径：`moondark.auth`、`moondark.sessions`、`moondark.tas
 ))
 ```
 
-条件字段（有时存在有时不存在）先 build `Map[String, Json]` 再
-`Json::object(attrs)` 一次 emit。
-
-attrs 在级别关闭时**仍会构造**（eager 的代价）。真正高频的调用点用
-`Emitter` 守卫——level/category 只写一次，`None` 时右侧不求值：
+真正高频的调用点用 `Emitter` 守卫——level/category 只写一次，`None` 时右侧不求值：
 
 ```moonbit
 if @slog.emitter(@slog.Debug, category="moondark.database") is Some(em) {
