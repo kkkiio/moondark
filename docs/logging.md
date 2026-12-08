@@ -9,7 +9,7 @@ wrap 进 suberror 变体的 `Error` 载荷继续向上抛（如 `BadConn(e)`、
 `ApplyFailed(name~, e)`），要么收窄 catch 只兜"预期的业务错误"。日志统一在
 **边界**写：
 
-- **HTTP 边界**：`core/logging` 的 middleware（第一个注册，`next() catch`
+- **HTTP 边界**：`core/requestlog` 的 middleware（第一个注册，`next() catch`
   后 `error` + `raise`），覆盖 handler 及所有下游 middleware 的 raise。
 - **翻译边界**：把内部错误翻译成用户文案/HTTP 状态码的 catch 点
   （`SocialFlow::callback_handler`、csrf `deny_handler`、presigned 路由）。

@@ -170,14 +170,41 @@ pub async fn Worker::run_once(self : Self) -> Bool {
     })
     return true
   }
-  let context = TaskContext::{ task_result: result, attempt: result.attempts, }
+  let context = TaskContext::{
+    task_result: result,
+    attempt: result.attempts,
+    tags: Map([]),
+  }
   self.executing = true
   defer {
     self.executing = false
   }
+  let start = (self.now)()
   let outcome : Result[Json, Error] = Ok((task.func)(context, result.args)) catch {
     e => Err(e)
   }
+  let tags = context.tags
+  tags["task"] = Json(result.task_name)
+  tags["attempt"] = Json(result.attempts)
+  tags["worker"] = Json(self.id)
+  tags["duration"] = Json(((self.now)() - start).to_double() / 1000.0)
+  let level = match outcome {
+    Ok(_) => @slog.Info
+    Err(e) => {
+      tags["error"] = Json(e.to_string())
+      if result.attempts < result.max_attempts {
+        @slog.Warn
+      } else {
+        @slog.Error
+      }
+    }
+  }
+  @slog.log(
+    level,
+    "task executed",
+    category="moondark.tasks",
+    attrs=Json::object(tags),
+  )
   let finished = match outcome {
     Ok(value) =>
       TaskResult::{
@@ -187,26 +214,6 @@ pub async fn Worker::run_once(self : Self) -> Bool {
         finished_at: Some((self.now)()),
       }
     Err(e) => {
-      // Retriable failures are transient noise; exhausting the budget
-      // means the task is really dead — error, per the alerting hygiene
-      // rule that error == needs a human.
-      let level = if result.attempts < result.max_attempts {
-        @slog.Warn
-      } else {
-        @slog.Error
-      }
-      @slog.log(
-        level,
-        "task execution failed",
-        category="moondark.tasks",
-        attrs=(
-          {
-            "error": e.to_string(),
-            "task": result.task_name,
-            "attempt": result.attempts,
-            "worker": self.id,
-          } : Json),
-      )
       let errors = [
         ..result.errors,
         TaskError::{ exception: e.to_string(), traceback: "", },
@@ -249,18 +256,16 @@ pub async fn Worker::run_once(self : Self) -> Bool {
 ///|
 /// Poll-execute loop: drain the queue, sleep `poll_interval`, repeat.
 /// Runs until cancelled — spawn it on a task group and cancel the
-/// group (or the task) to stop it:
+/// group to stop it:
 ///
 /// ```moonbit nocheck
 /// group.spawn_bg(no_wait=true, () => worker.run())
 /// ```
 ///
-/// Store failures (`claim`/`save` raising) do **not** kill the worker:
-/// it warns, backs off exponentially (capped at 30s), and keeps
-/// polling — a blip must not become a dead queue. A sustained outage
-/// past `unhealthy_after` emits one `error` and flips `is_healthy`,
-/// which is the signal a `/healthz` probe should report; recovery is
-/// logged at `info`.
+/// Store failures do not kill the worker: it warns, backs off
+/// exponentially, and keeps polling. A sustained outage past
+/// `unhealthy_after` emits one `error` and flips `is_healthy`;
+/// recovery logs at `info`.
 pub async fn Worker::run(self : Self) -> Unit {
   let mut failures = 0
   while true {

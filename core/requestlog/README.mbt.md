@@ -1,4 +1,4 @@
-# moondark/logging
+# moondark/requestlog
 
 请求级日志中间件：access log（OTel 字段）+ handler 错误兜底记录。
 
@@ -8,12 +8,22 @@
 ///|
 /// 第一个注册（最外层），才能覆盖其它 middleware 抛出的错误。
 pub fn logging_middleware() -> @moonback.Middleware {
-  @logging.middleware()
+  @requestlog.middleware()
 }
 ```
 
 ```mbt nocheck
-ctx.add_middleware(@logging.middleware())
+ctx.add_middleware(@requestlog.middleware())
+```
+
+每请求一条 canonical log line：base 字段之外，handler 执行中用
+`tag` 挂上的维度也合进同一条——
+
+```mbt check
+///|
+pub fn handler(req : @moonback.Request) -> Unit {
+  @requestlog.tag(req, "user.id", "u42")
+}
 ```
 
 - 成功请求：`info` 级一条，带 `http.request.method`、`url.path`、

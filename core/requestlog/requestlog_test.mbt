@@ -72,8 +72,11 @@ async fn with_server(app : @moonback.App, f : async (String) -> Unit) -> Unit {
 async test "middleware logs access fields and handler errors" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
-      ctx.add_middleware(@logging.middleware())
-      ctx.get("/ok", (_req, res) => res.send_text("ok"))
+      ctx.add_middleware(@requestlog.middleware())
+      ctx.get("/ok", (req, res) => {
+        @requestlog.tag(req, "user.id", "u42")
+        res.send_text("ok")
+      })
       ctx.get("/boom", (_req, _res) => fail("boom"))
     }),
   )
@@ -86,6 +89,7 @@ async test "middleware logs access fields and handler errors" {
     fail("expect an access entry for /ok")
   }
   assert_true(ok.level == @slog.Info)
+  assert_eq(field(ok, "user.id"), Some(Json::string("u42")))
   assert_eq(field(ok, "http.request.method"), Some(Json::string("GET")))
   assert_eq(field(ok, "http.response.status_code"), Some(Json::number(200.0)))
   guard field(ok, "http.server.request.duration") is Some(Number(_, ..)) else {
@@ -104,7 +108,7 @@ async test "middleware logs access fields and handler errors" {
 async test "middleware redacts presign token paths and logs 5xx at error" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
-      ctx.add_middleware(@logging.middleware())
+      ctx.add_middleware(@requestlog.middleware())
       ctx.add_route(@http.RequestMethod::Put, "/_files/put/:token", (_req, res) => {
         res.send_void(status=204)
       })
@@ -129,7 +133,7 @@ async test "middleware redacts presign token paths and logs 5xx at error" {
 async test "middleware redacts sensitive query params" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
-      ctx.add_middleware(@logging.middleware())
+      ctx.add_middleware(@requestlog.middleware())
       ctx.get("/cb-redact", (_req, res) => res.send_void(status=204))
     }),
   )
@@ -154,7 +158,9 @@ async test "middleware redacts sensitive query params" {
 async test "QueryLog::None omits url.query" {
   let app = @moonback.App(
     @moonback.Module(ctx => {
-      ctx.add_middleware(@logging.middleware(query=@logging.QueryLog::None))
+      ctx.add_middleware(
+        @requestlog.middleware(query=@requestlog.QueryLog::None),
+      )
       ctx.get("/cb-none", (_req, res) => res.send_void(status=204))
     }),
   )

@@ -94,6 +94,22 @@ pub(all) struct TaskContext {
   task_result : TaskResult
   /// the current attempt number, 1-based.
   attempt : Int32
+  /// dimensions tagged by the task function, drained onto the
+  /// per-attempt log line.
+  tags : Map[String, Json]
+}
+
+///|
+/// Attach dimension `key` to the current attempt, drained onto the
+/// log line the worker emits when the attempt ends — e.g.
+/// `ctx.tag("order.id", order_id)`. Base fields (`task`/`attempt`/
+/// `worker`/`duration`/`error`) win key collisions.
+pub fn[T : ToJson] TaskContext::tag(
+  self : TaskContext,
+  key : String,
+  value : T,
+) -> Unit {
+  self.tags[key] = value.to_json()
 }
 
 ///|

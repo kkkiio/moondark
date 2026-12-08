@@ -1,4 +1,42 @@
 ///|
+extenum @moonback.TypedBox += {
+  RequestTags(Map[String, Json])
+}
+
+///|
+let tags_key : @moonback.TypedKey[Map[String, Json]] = TypedKey(
+  box=id => RequestTags(id),
+  unbox=err => {
+    match err {
+      RequestTags(t) => Some(t)
+      _ => None
+    }
+  },
+)
+
+///|
+/// Attach dimension `key` to the current request, drained onto the
+/// canonical log line `middleware` emits when the request ends — e.g.
+/// `tag(req, "user.id", user_id)`. Base fields (`http.*`, `url.*`)
+/// win key collisions. Without `middleware` installed dimensions are
+/// never drained.
+pub fn[T : ToJson] tag(
+  req : @moonback.Request,
+  key : String,
+  value : T,
+) -> Unit {
+  let tags = match req.ctx.get_userdata(tags_key) {
+    Some(t) => t
+    None => {
+      let t : Map[String, Json] = Map([])
+      req.ctx.set_userdata(tags_key, t)
+      t
+    }
+  }
+  tags[key] = value.to_json()
+}
+
+///|
 /// Query-string logging policy for `middleware`: presign tokens, OAuth
 /// `code`/`state` and other credentials routinely travel in `?query`,
 /// so values are redacted Rails-`filter_parameters`-style by default.
@@ -23,27 +61,24 @@ pub let default_query_redact : Array[String] = [
 ]
 
 ///|
-/// Access-log + error-log middleware: register **first** (outermost) so
-/// it also catches errors raised by the other middlewares downstream.
+/// Access-log + error-log middleware emitting one canonical log line
+/// per request: OTel HTTP semconv base fields plus dimensions handlers
+/// attached with `tag`. Register **first** (outermost) so it also
+/// catches errors raised downstream.
 ///
-/// - success: one `info` entry per request with OTel HTTP semconv fields
-///   (`http.request.method`, `url.path`, `http.response.status_code`,
-///   `http.server.request.duration` seconds, `client.address`,
-///   `user_agent.original`, plus `url.query` per the `query` policy);
-///   a completed 5xx response logs at `error` even without a raise —
-///   a handler answering 500 is a server failure either way;
-/// - raise: one `error` entry carrying the propagated error, then
-///   re-raises so moonback's `handle_request` still answers the bare
-///   500 — the error would otherwise be swallowed unobserved
-///   (moonbitlang/moonback#7). `status_code` 0 means the handler never
-///   started writing a response.
+/// Success logs at `info`; a completed 5xx or a raised error logs at
+/// `error` — raises are re-raised so moonback still answers 500, and
+/// `status_code` 0 means the handler never started a response.
+///
+/// - `category`: log category, default `moondark.http`
+/// - `query`: query-string redaction policy, default `Full` with
+///   `default_query_redact`
+/// - `path_redact`: prefixes whose final path segment logs as
+///   `[FILTERED]` (presign capability tokens), default `/_files`;
+///   keep in sync with `Presigner`'s `url_prefix`
 ///
 /// `moonback` exposes no route template, so `url.path` is the concrete
-/// path — beware cardinality on id-bearing routes. Presigned file URLs
-/// put a capability token in the last path segment; `path_redact`
-/// lists prefixes whose final segment logs as `[FILTERED]` and
-/// defaults to the files module's presign prefix. Keep it in sync
-/// when `Presigner` is built with a custom `url_prefix`.
+/// path — beware cardinality on id-bearing routes.
 pub fn middleware(
   category~ : String = "moondark.http",
   query~ : QueryLog = Full(redact=default_query_redact),
@@ -64,12 +99,14 @@ pub fn middleware(
       let duration = (@env.now() - start).reinterpret_as_int64().to_double() /
         1000.0
       let build_attrs = (error : String?) => {
-        let attrs : Map[String, Json] = {
-          "http.request.method": Json(method_name(req.meth)),
-          "url.path": Json(redact_path(req.path, path_redact[:])),
-          "http.response.status_code": Json(status),
-          "http.server.request.duration": Json(duration),
+        let attrs = match req.ctx.get_userdata(tags_key) {
+          Some(t) => t
+          None => Map([])
         }
+        attrs["http.request.method"] = Json(method_name(req.meth))
+        attrs["url.path"] = Json(redact_path(req.path, path_redact[:]))
+        attrs["http.response.status_code"] = Json(status)
+        attrs["http.server.request.duration"] = Json(duration)
         match query {
           Full(redact~) =>
             if req.search is Some(search) && !search.is_empty() {
