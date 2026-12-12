@@ -219,6 +219,10 @@ async test "magic link login-only routes hide unknown addresses and accept JSON"
       headers~,
     )
     assert_eq(unknown.code, 202)
+    guard unknown.cookies is [unknown_cookie] else {
+      fail("expected the same session cookie behavior for an unknown address")
+    }
+    assert_eq(unknown_cookie.name, "sessionid")
     assert_true(mail.is_empty())
     let (blocked, _) = @http.post(
       "\{base}/login",

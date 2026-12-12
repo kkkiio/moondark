@@ -125,10 +125,6 @@ async fn[U] MagicLinkFlow::request_link(
   guard (self.allow_request)(req, email) else {
     return res.send_json({ "error": "too many requests." }, status=429)
   }
-  let bound_user_id = self.auth.find_email(email).map(cred => cred.user_id)
-  guard bound_user_id is Some(_) || self.create_user is Some(_) else {
-    return res.send_void(status=202)
-  }
   let browser_nonce = match session[magic_link_browser_key] {
     Some(String(nonce)) => nonce
     _ => {
@@ -136,6 +132,10 @@ async fn[U] MagicLinkFlow::request_link(
       session[magic_link_browser_key] = Json(nonce)
       nonce
     }
+  }
+  let bound_user_id = self.auth.find_email(email).map(cred => cred.user_id)
+  guard bound_user_id is Some(_) || self.create_user is Some(_) else {
+    return res.send_void(status=202)
   }
   let token = @oauth2.generate_token()
   let next = (match fields.get("next") {
