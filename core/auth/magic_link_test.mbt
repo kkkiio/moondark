@@ -149,6 +149,11 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
     let browser = "sessionid=\{signed_in.value}"
     let (_, me) = @http.get("\{base}/me", headers={ "cookie": browser })
     assert_eq(me.text(), "Alice@example.test")
+    guard credentials.find_credential(Email, "", "Alice@example.test")
+      is Some(binding) else {
+      fail("expected email credential")
+    }
+    assert_true(binding.last_used_at > 0)
     let (replay, _) = @http.post(confirm, body, headers={ "cookie": browser })
     assert_eq(replay.code, 401)
     let (resend, _) = @http.post(start, "email=Alice%40example.test", headers={

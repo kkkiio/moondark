@@ -169,12 +169,20 @@ async fn[U : AuthUser] MagicLinkFlow::confirm_link(
     is Some(challenge) else {
     return res.send_json({ "error": "invalid or expired link." }, status=401)
   }
-  guard self.resolve_user(challenge) is Some(user_id) &&
-    (self.session_auth.login_by_id(req, user_id) catch {
+  guard self.resolve_email(challenge) is Some(credential) &&
+    (self.session_auth.login_by_id(req, credential.user_id) catch {
       UserInactive => false
       err => raise err
     }) else {
     return res.send_json({ "error": "account unavailable." }, status=403)
+  }
+  self.auth.mark_used(credential) catch {
+    error =>
+      @slog.warn(
+        "email credential usage stamp failed",
+        category="moondark.auth",
+        attrs=({ "error": error.to_string() } : Json),
+      )
   }
   match challenge.next {
     Some(next) if is_safe_next(next) =>
@@ -183,18 +191,20 @@ async fn[U : AuthUser] MagicLinkFlow::confirm_link(
         "cache-control": "no-store",
       })
     _ =>
-      res.send_json({ "id": user_id }, headers={ "cache-control": "no-store" })
+      res.send_json({ "id": credential.user_id }, headers={
+        "cache-control": "no-store",
+      })
   }
 }
 
 ///|
-async fn[U : AuthUser] MagicLinkFlow::resolve_user(
+async fn[U : AuthUser] MagicLinkFlow::resolve_email(
   self : MagicLinkFlow[U],
   challenge : MagicLinkChallenge,
-) -> String? {
-  let existing = self.auth.find_email(challenge.email).map(cred => cred.user_id)
-  if challenge.bound_user_id is Some(_) {
-    return if existing == challenge.bound_user_id { existing } else { None }
+) -> CredentialModel? {
+  let existing = self.auth.find_email(challenge.email)
+  if challenge.bound_user_id is Some(user_id) {
+    return existing.filter(credential => credential.user_id == user_id)
   }
   if existing is Some(_) {
     return existing
@@ -208,7 +218,9 @@ async fn[U : AuthUser] MagicLinkFlow::resolve_user(
     IdentifierTaken(_, _, _) => return None
     err => raise err
   }
-  Some(user.id())
+  self.auth
+  .find_email(challenge.email)
+  .filter(credential => credential.user_id == user.id())
 }
 
 ///|
