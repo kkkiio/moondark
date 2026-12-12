@@ -17,8 +17,14 @@ pub(all) suberror AuthError {
   NoSession
   UserInactive
   NothingToUpdate
+  InvalidEmail
 }
 pub fn AuthError::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) suberror MagicLinkError {
+  InvalidMagicLinkConfig
+}
 
 // Types and methods
 pub struct Auth {
@@ -28,6 +34,7 @@ pub struct Auth {
 pub fn Auth::Auth(&CredentialStore, bcrypt_cost? : Int32) -> Self
 pub async fn Auth::authenticate_oauth(Self, provider~ : String, identifier~ : String) -> String?
 pub async fn Auth::authenticate_password(Self, identifier~ : String, password~ : String) -> String?
+pub async fn Auth::bind_email(Self, String, email~ : String) -> Unit
 pub async fn Auth::bind_oauth(Self, String, provider~ : String, identifier~ : String, secret? : String, verified? : Bool) -> Unit
 pub async fn Auth::set_password(Self, String, identifier~ : String, password~ : String) -> Unit
 
@@ -36,6 +43,7 @@ pub(all) enum CredentialKind {
   Password
   OAuth
   Passkey
+  Email
 }
 pub fn CredentialKind::equal(Self, Self) -> Bool
 pub fn CredentialKind::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
@@ -59,6 +67,29 @@ pub(all) struct CredentialModel {
 pub fn CredentialModel::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn CredentialModel::to_json(Self) -> @json.Json
 pub fn CredentialModel::to_repr(Self) -> @debug.Repr
+
+pub(all) struct MagicLinkChallenge {
+  token_hash : String
+  email : String
+  browser_nonce : String
+  expires_at : Int64
+  next : String?
+  bound_user_id : String?
+}
+
+pub struct MagicLinkFlow[U] {
+  auth : Auth
+  session_auth : SessionAuth[U]
+  token_store : &MagicLinkStore
+  confirmation_url : String
+  send_link : async (String, String) -> Unit
+  allow_request : async (@moonback.Request, String) -> Bool
+  create_user : (async (String) -> U?)?
+  expires_in : Int64
+  csrf : @moonback.Middleware
+}
+pub fn[U] MagicLinkFlow::MagicLinkFlow(auth~ : Auth, session_auth~ : SessionAuth[U], token_store~ : &MagicLinkStore, public_origin~ : String, confirmation_path? : String, send_link~ : async (String, String) -> Unit, allow_request~ : async (@moonback.Request, String) -> Bool, create_user? : async (String) -> U?, expires_in? : Int64) -> Self[U] raise
+pub fn[U : AuthUser] MagicLinkFlow::routes(Self[U], url_prefix? : String) -> @moonback.Module
 
 pub(all) struct MemoryCredentialStore {
   creds : Map[String, CredentialModel]
@@ -112,4 +143,9 @@ pub(open) trait CredentialStore {
   async fn update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64) -> Bool
   async fn remove_credential(Self, CredentialKind, String, String) -> Bool
   async fn delete_credentials_of(Self, String) -> Unit
+}
+
+pub(open) trait MagicLinkStore {
+  async fn save(Self, MagicLinkChallenge) -> Unit
+  async fn consume(Self, String, String, Int64) -> MagicLinkChallenge?
 }

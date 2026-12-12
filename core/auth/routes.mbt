@@ -104,27 +104,32 @@ async fn[U : AuthUser] password_login(
 /// for fetch-based SPAs, `application/x-www-form-urlencoded` for plain
 /// HTML form posts.
 async fn read_credentials(req : @moonback.Request) -> (String, String)? {
+  let fields = read_form_fields(req)
+  match (fields.get("identifier"), fields.get("password")) {
+    (Some(i), Some(p)) => Some((i, p))
+    _ => None
+  }
+}
+
+///|
+async fn read_form_fields(req : @moonback.Request) -> Map[String, String] {
+  let fields : Map[String, String] = Map([])
   if req.headers.get("content-type") is Some(ct) &&
     ct.contains("application/json") {
-    match (req.body.json() catch { _ => Json::null() }) {
-      Object(obj) =>
-        match (obj.get("identifier"), obj.get("password")) {
-          (Some(String(i)), Some(String(p))) => Some((i, p))
-          _ => None
+    if (req.body.json() catch { _ => Json::null() }) is Object(obj) {
+      for key, value in obj {
+        if value is String(value) {
+          fields[key] = value
         }
-      _ => None
+      }
     }
   } else {
-    let form : Map[String, String] = Map([])
     for field in req.body.text().split("&") {
       guard field.split("=").collect() is [key, value] else { continue }
-      form[form_decode(key)] = form_decode(value)
-    }
-    match (form.get("identifier"), form.get("password")) {
-      (Some(i), Some(p)) => Some((i, p))
-      _ => None
+      fields[form_decode(key)] = form_decode(value)
     }
   }
+  fields
 }
 
 ///|
