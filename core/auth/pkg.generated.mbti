@@ -26,6 +26,11 @@ pub(all) suberror MagicLinkError {
   InvalidMagicLinkConfig
 }
 
+#derive(@debug.Debug)
+pub(all) suberror PasskeyError {
+  InvalidPasskeyConfig
+}
+
 // Types and methods
 pub struct Auth {
   store : &CredentialStore
@@ -96,12 +101,52 @@ pub(all) struct MemoryCredentialStore {
 }
 pub fn MemoryCredentialStore::MemoryCredentialStore() -> Self
 pub async fn MemoryCredentialStore::add_credential(Self, CredentialModel) -> Bool
+pub async fn MemoryCredentialStore::advance_passkey(Self, CredentialModel, String, Int64) -> Bool
 pub async fn MemoryCredentialStore::credentials_of(Self, String) -> Array[CredentialModel]
 pub async fn MemoryCredentialStore::delete_credentials_of(Self, String) -> Unit
 pub async fn MemoryCredentialStore::find_credential(Self, CredentialKind, String, String) -> CredentialModel?
 pub async fn MemoryCredentialStore::remove_credential(Self, CredentialKind, String, String) -> Bool
 pub async fn MemoryCredentialStore::update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64) -> Bool
 pub impl CredentialStore for MemoryCredentialStore
+pub impl PasskeyCredentialStore for MemoryCredentialStore
+
+pub struct MemoryPasskeyChallengeStore {
+  challenges : Map[String, PasskeyChallenge]
+  mut prune_at : Int64
+}
+pub fn MemoryPasskeyChallengeStore::MemoryPasskeyChallengeStore() -> Self
+pub async fn MemoryPasskeyChallengeStore::consume(Self, String, PasskeyChallengeContext, Int64) -> Bool
+pub async fn MemoryPasskeyChallengeStore::save(Self, PasskeyChallenge) -> Unit
+pub impl PasskeyChallengeStore for MemoryPasskeyChallengeStore
+
+pub(all) struct PasskeyChallenge {
+  value : String
+  context : PasskeyChallengeContext
+  expires_at : Int64
+}
+
+#derive(Eq)
+pub(all) struct PasskeyChallengeContext {
+  browser_nonce : String
+  rp_id : String
+  origin : String
+  user_id : String?
+}
+
+pub struct PasskeyFlow[U] {
+  credentials : &PasskeyCredentialStore
+  session_auth : SessionAuth[U]
+  challenges : &PasskeyChallengeStore
+  origin : String
+  rp_id : String
+  rp_name : String
+  user_handle_key : Bytes
+  user_name : (U) -> String
+  expires_in : Int32
+  csrf : @moonback.Middleware
+}
+pub fn[U] PasskeyFlow::PasskeyFlow(credentials~ : &PasskeyCredentialStore, session_auth~ : SessionAuth[U], challenges~ : &PasskeyChallengeStore, origin~ : String, rp_id~ : String, rp_name~ : String, user_handle_key~ : Bytes, user_name~ : (U) -> String, expires_in? : Int32) -> Self[U] raise
+pub fn[U : AuthUser] PasskeyFlow::routes(Self[U], url_prefix? : String) -> @moonback.Module
 
 pub struct SessionAuth[U] {
   key : @moonback.TypedKey[U?]
@@ -148,4 +193,13 @@ pub(open) trait CredentialStore {
 pub(open) trait MagicLinkStore {
   async fn save(Self, MagicLinkChallenge) -> Unit
   async fn consume(Self, String, String, Int64) -> MagicLinkChallenge?
+}
+
+pub(open) trait PasskeyChallengeStore {
+  async fn save(Self, PasskeyChallenge) -> Unit
+  async fn consume(Self, String, PasskeyChallengeContext, Int64) -> Bool
+}
+
+pub(open) trait PasskeyCredentialStore : CredentialStore {
+  async fn advance_passkey(Self, CredentialModel, String, Int64) -> Bool
 }

@@ -147,3 +147,43 @@ pub async fn check_credential_store(store : &@auth.CredentialStore) -> Unit {
   assert_eq(remaining.last_used_at, 1_700_000_000_300)
   cleanup()
 }
+
+///|
+/// Exercise counter advancement against an unchanged and a stale snapshot.
+pub async fn check_passkey_credential_store(
+  store : &@auth.PasskeyCredentialStore,
+) -> Unit {
+  let credential : @auth.CredentialModel = {
+    user_id: "passkey-test-user",
+    kind: Passkey,
+    provider: "",
+    identifier: "passkey-test-id",
+    secret: "initial",
+    verified: true,
+    created_at: 100L,
+    last_used_at: 0L,
+  }
+  assert_true(@auth.CredentialStore::add_credential(store, credential))
+  assert_true(store.advance_passkey(credential, "advanced", 200L))
+  assert_false(store.advance_passkey(credential, "stale", 300L))
+  guard @auth.CredentialStore::find_credential(
+      store,
+      Passkey,
+      "",
+      credential.identifier,
+    )
+    is Some(saved) else {
+    fail("expected stored passkey")
+  }
+  assert_eq(saved.secret, "advanced")
+  assert_eq(saved.last_used_at, 200L)
+  assert_true(
+    @auth.CredentialStore::remove_credential(
+      store,
+      Passkey,
+      "",
+      credential.identifier,
+    ),
+  )
+  assert_false(store.advance_passkey(saved, "removed", 300L))
+}

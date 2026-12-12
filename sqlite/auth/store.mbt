@@ -178,3 +178,33 @@ pub extend SqliteCredentialStore with @moondark_auth.CredentialStore::{
   remove_credential,
   delete_credentials_of,
 }
+
+///|
+pub impl @moondark_auth.PasskeyCredentialStore for SqliteCredentialStore with fn advance_passkey(
+  self,
+  snapshot,
+  secret,
+  last_used_at,
+) {
+  self.db.query_opt(
+    "UPDATE \{self.table} SET secret = ?, last_used_at = ? WHERE kind = ? AND provider = ? AND identifier = ? AND user_id = ? AND created_at = ? AND verified = ? AND secret = ? AND last_used_at = ? RETURNING user_id",
+    params=[
+      secret,
+      last_used_at,
+      snapshot.kind.name(),
+      snapshot.provider,
+      snapshot.identifier,
+      snapshot.user_id,
+      snapshot.created_at,
+      snapshot.verified,
+      snapshot.secret,
+      snapshot.last_used_at,
+    ],
+  )
+  is Some(_)
+}
+
+///|
+pub extend SqliteCredentialStore with @moondark_auth.PasskeyCredentialStore::{
+  advance_passkey,
+}

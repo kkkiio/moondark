@@ -174,3 +174,33 @@ pub extend PostgresCredentialStore with @moondark_auth.CredentialStore::{
   remove_credential,
   delete_credentials_of,
 }
+
+///|
+pub impl @moondark_auth.PasskeyCredentialStore for PostgresCredentialStore with fn advance_passkey(
+  self,
+  snapshot,
+  secret,
+  last_used_at,
+) {
+  self.db.query_opt(
+    "UPDATE \{self.table} SET secret = $1, last_used_at = $2 WHERE kind = $3 AND provider = $4 AND identifier = $5 AND user_id = $6 AND created_at = $7 AND verified = $8 AND secret = $9 AND last_used_at = $10 RETURNING user_id",
+    params=[
+      secret,
+      last_used_at,
+      snapshot.kind.name(),
+      snapshot.provider,
+      snapshot.identifier,
+      snapshot.user_id,
+      snapshot.created_at,
+      snapshot.verified,
+      snapshot.secret,
+      snapshot.last_used_at,
+    ],
+  )
+  is Some(_)
+}
+
+///|
+pub extend PostgresCredentialStore with @moondark_auth.PasskeyCredentialStore::{
+  advance_passkey,
+}
