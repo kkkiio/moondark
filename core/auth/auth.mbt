@@ -12,6 +12,8 @@ pub(all) suberror AuthError {
   UserInactive
   /// `update_credential` was called with no field to update.
   NothingToUpdate
+  /// An address passed to bind_email is invalid.
+  InvalidEmail
 }
 
 ///|

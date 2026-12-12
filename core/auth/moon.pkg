@@ -2,11 +2,13 @@ supported_targets = "native"
 
 import {
   "moonbitlang/x/bcrypt",
+  "moonbitlang/x/crypto",
   "moonbitlang/x/encoding/percent",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "moonbitlang/moonback",
   "KKKIIO/moondark/auth/oauth2",
+  "KKKIIO/moondark/csrf",
   "KKKIIO/moondark/sessions",
   "KKKIIO/slog",
 }

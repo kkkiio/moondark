@@ -9,6 +9,8 @@ pub(all) enum CredentialKind {
   OAuth
   /// WebAuthn/passkey credential; `identifier` is the credential id.
   Passkey
+  /// Verified mailbox used for passwordless email login.
+  Email
 }
 
 ///|
@@ -30,6 +32,7 @@ pub fn CredentialKind::name(self : Self) -> String {
     Password => "password"
     OAuth => "oauth"
     Passkey => "passkey"
+    Email => "email"
   }
 }
 
@@ -40,6 +43,7 @@ pub fn CredentialKind::of_name(name : String) -> CredentialKind? {
     "password" => Some(Password)
     "oauth" => Some(OAuth)
     "passkey" => Some(Passkey)
+    "email" => Some(Email)
     _ => None
   }
 }
@@ -62,11 +66,12 @@ pub(all) struct CredentialModel {
   /// OAuth provider name ("google", "github", …); "" for other kinds
   provider : String
   /// the identifier within `(kind, provider)`: email/username for `Password`,
-  /// the provider's `sub` claim for `OAuth`, the credential id for `Passkey`
+  /// the provider's `sub` claim for `OAuth`, the credential id for `Passkey`, an address for `Email`
   identifier : String
   /// credential material, interpretation depends on `kind`: bcrypt hash for
   /// `Password`, provider tokens/claims JSON for `OAuth`, public key for
-  /// `Passkey`. "" marks an unusable credential (e.g. password removed).
+  /// `Passkey`. An `Email` binding has an empty secret. An empty password
+  /// secret disables password authentication.
   secret : String
   /// whether the channel behind `identifier` was verified — a confirmed
   /// email, or the provider asserting a verified email

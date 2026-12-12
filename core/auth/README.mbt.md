@@ -137,6 +137,45 @@ Drop `auth` for OAuth-only apps (`/auth/login` is not mounted), drop
 set. Mount the underlying handlers manually when a different URL layout
 is needed.
 
+## Email magic links
+
+Mount a `MagicLinkFlow` after the session middleware. The application supplies a
+`MagicLinkStore`, its mail sender, and a rate limiter keyed by email and client
+IP. Use secure session cookies with HTTPS.
+
+```mbt nocheck
+let email_login = @auth.MagicLinkFlow(
+  auth~,
+  session_auth~,
+  token_store~,
+  public_origin="https://example.com",
+  send_link=(email, url) => mailer.send_sign_in_link(email, url),
+  allow_request=(req, email) => rate_limiter.allow(req, email),
+)
+ctx.use_(email_login.routes())
+```
+
+POST `email` and an optional local `next` path to `/auth/email/login`. A
+successful request returns 202. The email opens the application's confirmation
+page at `/login/confirm?token=…` by default. Override `confirmation_path` to mount
+that page elsewhere on the same origin. The page submits `token` to
+`POST /auth/email/confirm` when the user confirms. Both endpoints accept JSON and
+URL-encoded forms. The same browser session must request and redeem the link.
+A successful redemption returns the user ID as JSON, or a 303 when a safe
+`next` was supplied. Keep the confirmation page free of third-party resources,
+and serve it with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+
+Use `auth.bind_email(user_id, email~)` to enable login for a previously verified
+mailbox. Supply `create_user=verified_email => …` to allow registration after a
+link is redeemed. The application owns user creation and should make it
+idempotent for the same email. Return `None` to decline registration. Addresses
+use ASCII local parts and domains. Surrounding whitespace is trimmed and only
+the domain is lowercased.
+
+Implement `MagicLinkStore.consume` as an atomic conditional removal that checks
+the token hash, browser nonce and expiration. The store can delete expired
+records. Only the application mail sender receives the raw link.
+
 ## Protecting JSON APIs
 
 Pass `login_url=None` to return JSON 401 when a request has no authenticated
