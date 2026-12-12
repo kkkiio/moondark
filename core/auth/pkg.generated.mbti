@@ -101,14 +101,12 @@ pub(all) struct MemoryCredentialStore {
 }
 pub fn MemoryCredentialStore::MemoryCredentialStore() -> Self
 pub async fn MemoryCredentialStore::add_credential(Self, CredentialModel) -> Bool
-pub async fn MemoryCredentialStore::advance_passkey(Self, CredentialModel, String, Int64) -> Bool
 pub async fn MemoryCredentialStore::credentials_of(Self, String) -> Array[CredentialModel]
 pub async fn MemoryCredentialStore::delete_credentials_of(Self, String) -> Unit
 pub async fn MemoryCredentialStore::find_credential(Self, CredentialKind, String, String) -> CredentialModel?
 pub async fn MemoryCredentialStore::remove_credential(Self, CredentialKind, String, String) -> Bool
-pub async fn MemoryCredentialStore::update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64) -> Bool
+pub async fn MemoryCredentialStore::update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64, expected? : CredentialModel) -> Bool
 pub impl CredentialStore for MemoryCredentialStore
-pub impl PasskeyCredentialStore for MemoryCredentialStore
 
 pub struct MemoryPasskeyChallengeStore {
   challenges : Map[String, PasskeyChallenge]
@@ -134,7 +132,7 @@ pub(all) struct PasskeyChallengeContext {
 }
 
 pub struct PasskeyFlow[U] {
-  credentials : &PasskeyCredentialStore
+  credentials : &CredentialStore
   session_auth : SessionAuth[U]
   challenges : &PasskeyChallengeStore
   origin : String
@@ -145,7 +143,7 @@ pub struct PasskeyFlow[U] {
   expires_in : Int32
   csrf : @moonback.Middleware
 }
-pub fn[U] PasskeyFlow::PasskeyFlow(credentials~ : &PasskeyCredentialStore, session_auth~ : SessionAuth[U], challenges~ : &PasskeyChallengeStore, origin~ : String, rp_id~ : String, rp_name~ : String, user_handle_key~ : Bytes, user_name~ : (U) -> String, expires_in? : Int32) -> Self[U] raise
+pub fn[U] PasskeyFlow::PasskeyFlow(credentials~ : &CredentialStore, session_auth~ : SessionAuth[U], challenges~ : &PasskeyChallengeStore, origin~ : String, rp_id~ : String, rp_name~ : String, user_handle_key~ : Bytes, user_name~ : (U) -> String, expires_in? : Int32) -> Self[U] raise
 pub fn[U : AuthUser] PasskeyFlow::routes(Self[U], url_prefix? : String) -> @moonback.Module
 
 pub struct SessionAuth[U] {
@@ -185,7 +183,7 @@ pub(open) trait CredentialStore {
   async fn add_credential(Self, CredentialModel) -> Bool
   async fn find_credential(Self, CredentialKind, String, String) -> CredentialModel?
   async fn credentials_of(Self, String) -> Array[CredentialModel]
-  async fn update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64) -> Bool
+  async fn update_credential(Self, CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64, expected? : CredentialModel) -> Bool
   async fn remove_credential(Self, CredentialKind, String, String) -> Bool
   async fn delete_credentials_of(Self, String) -> Unit
 }
@@ -198,8 +196,4 @@ pub(open) trait MagicLinkStore {
 pub(open) trait PasskeyChallengeStore {
   async fn save(Self, PasskeyChallenge) -> Unit
   async fn consume(Self, String, PasskeyChallengeContext, Int64) -> Bool
-}
-
-pub(open) trait PasskeyCredentialStore : CredentialStore {
-  async fn advance_passkey(Self, CredentialModel, String, Int64) -> Bool
 }

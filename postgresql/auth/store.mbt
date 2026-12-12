@@ -120,20 +120,37 @@ pub impl @moondark_auth.CredentialStore for PostgresCredentialStore with fn upda
   secret?,
   verified?,
   last_used_at?,
+  expected?,
 ) {
   guard secret is Some(_) || verified is Some(_) || last_used_at is Some(_) else {
     raise @moondark_auth.NothingToUpdate
   }
-  let result = self.db.execute(
-    "UPDATE \{self.table} SET secret = COALESCE($1, secret), verified = COALESCE($2, verified), last_used_at = COALESCE($3, last_used_at) WHERE kind = $4 AND provider = $5 AND identifier = $6",
-    params=[secret, verified, last_used_at, kind.name(), provider, identifier],
-  )
-  match result.rows_affected {
-    Some(n) if n > 0 => true
-    _ =>
-      // Unchanged data still counts as an update.
-      self.find_credential(kind, provider, identifier) is Some(_)
+  if expected is Some(snapshot) &&
+    (
+      snapshot.kind != kind ||
+      snapshot.provider != provider ||
+      snapshot.identifier != identifier
+    ) {
+    return false
   }
+  let owner = expected.map(snapshot => snapshot.user_id)
+  self.db.query_opt(
+    "UPDATE \{self.table} SET secret = COALESCE($1, secret), verified = COALESCE($2, verified), last_used_at = COALESCE($3, last_used_at) WHERE kind = $4 AND provider = $5 AND identifier = $6 AND ($7::text IS NULL OR (user_id = $7 AND created_at = $8 AND verified = $9 AND secret COLLATE \"C\" = $10 AND last_used_at = $11)) RETURNING user_id",
+    params=[
+      secret,
+      verified,
+      last_used_at,
+      kind.name(),
+      provider,
+      identifier,
+      owner,
+      expected.map(snapshot => snapshot.created_at),
+      expected.map(snapshot => snapshot.verified),
+      expected.map(snapshot => snapshot.secret),
+      expected.map(snapshot => snapshot.last_used_at),
+    ],
+  )
+  is Some(_)
 }
 
 ///|
@@ -173,34 +190,4 @@ pub extend PostgresCredentialStore with @moondark_auth.CredentialStore::{
   update_credential,
   remove_credential,
   delete_credentials_of,
-}
-
-///|
-pub impl @moondark_auth.PasskeyCredentialStore for PostgresCredentialStore with fn advance_passkey(
-  self,
-  snapshot,
-  secret,
-  last_used_at,
-) {
-  self.db.query_opt(
-    "UPDATE \{self.table} SET secret = $1, last_used_at = $2 WHERE kind = $3 AND provider = $4 AND identifier = $5 AND user_id = $6 AND created_at = $7 AND verified = $8 AND secret = $9 AND last_used_at = $10 RETURNING user_id",
-    params=[
-      secret,
-      last_used_at,
-      snapshot.kind.name(),
-      snapshot.provider,
-      snapshot.identifier,
-      snapshot.user_id,
-      snapshot.created_at,
-      snapshot.verified,
-      snapshot.secret,
-      snapshot.last_used_at,
-    ],
-  )
-  is Some(_)
-}
-
-///|
-pub extend PostgresCredentialStore with @moondark_auth.PasskeyCredentialStore::{
-  advance_passkey,
 }

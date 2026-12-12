@@ -8,7 +8,7 @@ pub(all) suberror PasskeyError {
 ///|
 /// WebAuthn registration for existing users and discoverable passkey login.
 pub struct PasskeyFlow[U] {
-  credentials : &PasskeyCredentialStore
+  credentials : &CredentialStore
   session_auth : SessionAuth[U]
   challenges : &PasskeyChallengeStore
   origin : String
@@ -27,7 +27,7 @@ pub struct PasskeyFlow[U] {
 /// handles. user_name supplies the label users see in their authenticator.
 /// Challenges expire after expires_in milliseconds, defaulting to five minutes.
 pub fn[U] PasskeyFlow::PasskeyFlow(
-  credentials~ : &PasskeyCredentialStore,
+  credentials~ : &CredentialStore,
   session_auth~ : SessionAuth[U],
   challenges~ : &PasskeyChallengeStore,
   origin~ : String,
@@ -136,7 +136,7 @@ async fn[U : AuthUser] PasskeyFlow::registration_options(
   }
   let user_id = user.id()
   let excluded : Array[Json] = []
-  for credential in CredentialStore::credentials_of(self.credentials, user_id) {
+  for credential in self.credentials.credentials_of(user_id) {
     if credential.kind is Passkey &&
       decode_stored_passkey(credential) is Some(stored) &&
       stored.rp_id == self.rp_id {
@@ -203,7 +203,7 @@ async fn[U : AuthUser] PasskeyFlow::register(
         status=400,
       )
   }
-  guard CredentialStore::add_credential(self.credentials, {
+  guard self.credentials.add_credential({
     user_id,
     kind: Passkey,
     provider: "",
@@ -248,8 +248,7 @@ async fn[U : AuthUser] PasskeyFlow::authenticate(
     _ => return reject_passkey_login(res)
   }
   guard self.consume_challenge(req, response.challenge, None) &&
-    CredentialStore::find_credential(
-      self.credentials,
+    self.credentials.find_credential(
       Passkey,
       "",
       passkey_identifier(self.rp_id, response.id),
@@ -267,10 +266,13 @@ async fn[U : AuthUser] PasskeyFlow::authenticate(
   let updated : StoredPasskey = { ..stored, sign_count, }
   guard (self.session_auth.load_user)(credential.user_id) is Some(user) &&
     user.is_active() &&
-    self.credentials.advance_passkey(
-      credential,
-      ToJson::to_json(updated).stringify(),
-      now_ms(),
+    self.credentials.update_credential(
+      credential.kind,
+      credential.provider,
+      credential.identifier,
+      secret=ToJson::to_json(updated).stringify(),
+      last_used_at=now_ms(),
+      expected=credential,
     ) else {
     return reject_passkey_login(res)
   }

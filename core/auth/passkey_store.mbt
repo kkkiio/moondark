@@ -1,37 +1,4 @@
 ///|
-/// Supports advancing a passkey's signature counter without losing concurrent
-/// updates. Existing credential stores can implement this trait to serve PasskeyFlow.
-pub(open) trait PasskeyCredentialStore: CredentialStore {
-  /// Update secret and last_used_at if the row still matches the snapshot.
-  /// Compare its key, owner, creation time, verified flag, secret and last-used
-  /// time atomically. Return false if the row changed or was removed.
-  async fn advance_passkey(Self, CredentialModel, String, Int64) -> Bool
-}
-
-///|
-pub impl PasskeyCredentialStore for MemoryCredentialStore with fn advance_passkey(
-  self,
-  snapshot,
-  secret,
-  last_used_at,
-) {
-  let key = cred_key(snapshot.kind, snapshot.provider, snapshot.identifier)
-  guard self.creds.get(key) is Some(current) &&
-    current.user_id == snapshot.user_id &&
-    current.created_at == snapshot.created_at &&
-    current.verified == snapshot.verified &&
-    current.secret == snapshot.secret &&
-    current.last_used_at == snapshot.last_used_at else {
-    return false
-  }
-  self.creds[key] = { ..current, secret, last_used_at, }
-  true
-}
-
-///|
-pub extend MemoryCredentialStore with PasskeyCredentialStore::{advance_passkey}
-
-///|
 /// Binds a challenge to one browser and relying party. A registration includes
 /// the authenticated user ID. A login has no user ID until verification.
 #derive(Eq)
