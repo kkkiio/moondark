@@ -149,41 +149,82 @@ pub async fn check_credential_store(store : &@auth.CredentialStore) -> Unit {
 }
 
 ///|
-/// Exercise counter advancement against an unchanged and a stale snapshot.
-pub async fn check_passkey_credential_store(
-  store : &@auth.PasskeyCredentialStore,
+/// Check conditional updates against a snapshot containing opaque stored text.
+pub async fn check_conditional_credential_updates(
+  store : &@auth.CredentialStore,
 ) -> Unit {
+  let initial =
+    #|{ "sign_count": 0, "public_key": "key" }
+  let equivalent =
+    #|{"public_key":"key","sign_count":0}
+  let updated =
+    #|{"public_key":"key","sign_count":3}
   let credential : @auth.CredentialModel = {
-    user_id: "passkey-test-user",
+    user_id: "conditional-test-user",
     kind: Passkey,
     provider: "",
-    identifier: "passkey-test-id",
-    secret: "initial",
+    identifier: "conditional-test-id",
+    secret: initial,
     verified: true,
     created_at: 100L,
     last_used_at: 0L,
   }
-  assert_true(@auth.CredentialStore::add_credential(store, credential))
-  assert_true(store.advance_passkey(credential, "advanced", 200L))
-  assert_false(store.advance_passkey(credential, "stale", 300L))
-  guard @auth.CredentialStore::find_credential(
-      store,
-      Passkey,
-      "",
-      credential.identifier,
-    )
-    is Some(saved) else {
-    fail("expected stored passkey")
+  assert_true(store.add_credential(credential))
+  guard store.find_credential(Passkey, "", credential.identifier)
+    is Some(snapshot) else {
+    fail("expected stored credential")
   }
-  assert_eq(saved.secret, "advanced")
-  assert_eq(saved.last_used_at, 200L)
-  assert_true(
-    @auth.CredentialStore::remove_credential(
-      store,
+  assert_eq(snapshot.secret, initial)
+  assert_false(
+    store.update_credential(
       Passkey,
       "",
       credential.identifier,
+      secret=updated,
+      expected={ ..snapshot, secret: equivalent, },
     ),
   )
-  assert_false(store.advance_passkey(saved, "removed", 300L))
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      secret=updated,
+      expected={ ..snapshot, identifier: "other-id", },
+    ),
+  )
+  assert_true(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      secret=updated,
+      last_used_at=200L,
+      expected=snapshot,
+    ),
+  )
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      last_used_at=300L,
+      expected=snapshot,
+    ),
+  )
+  guard store.find_credential(Passkey, "", credential.identifier) is Some(saved) else {
+    fail("expected updated credential")
+  }
+  assert_eq(saved.secret, updated)
+  assert_eq(saved.last_used_at, 200L)
+  assert_true(store.remove_credential(Passkey, "", credential.identifier))
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      last_used_at=300L,
+      expected=saved,
+    ),
+  )
 }

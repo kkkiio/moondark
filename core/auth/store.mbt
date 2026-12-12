@@ -23,7 +23,9 @@ pub(open) trait CredentialStore {
   /// `(kind, provider, identifier)`. Each supplied field is written;
   /// omitted ones are left untouched. `user_id` and `created_at`
   /// are immutable. Raises `NothingToUpdate` when no field is given.
-  /// `false` if the credential's key is unknown.
+  /// With `expected`, compare the current row to that snapshot and update
+  /// in one atomic operation. Compare the stored `secret` as text.
+  /// Returns `false` if the key is unknown or the snapshot differs.
   async fn update_credential(
     Self,
     kind : CredentialKind,
@@ -32,6 +34,7 @@ pub(open) trait CredentialStore {
     secret? : String,
     verified? : Bool,
     last_used_at? : Int64,
+    expected? : CredentialModel,
   ) -> Bool
   /// Remove the credential with the given key. `false` if unknown.
   async fn remove_credential(
@@ -108,6 +111,7 @@ pub impl CredentialStore for MemoryCredentialStore with fn update_credential(
   secret?,
   verified?,
   last_used_at?,
+  expected?,
 ) {
   guard secret is Some(_) || verified is Some(_) || last_used_at is Some(_) else {
     raise NothingToUpdate
@@ -115,6 +119,19 @@ pub impl CredentialStore for MemoryCredentialStore with fn update_credential(
   let key = cred_key(kind, provider, identifier)
   match self.creds.get(key) {
     Some(cred) => {
+      if expected is Some(snapshot) &&
+        (
+          snapshot.kind != cred.kind ||
+          snapshot.provider != cred.provider ||
+          snapshot.identifier != cred.identifier ||
+          snapshot.user_id != cred.user_id ||
+          snapshot.created_at != cred.created_at ||
+          snapshot.verified != cred.verified ||
+          snapshot.secret != cred.secret ||
+          snapshot.last_used_at != cred.last_used_at
+        ) {
+        return false
+      }
       self.creds[key] = {
         ..cred,
         secret: secret.unwrap_or(cred.secret),

@@ -1,4 +1,6 @@
 ///|
 async test "memory credential store passes the conformance suite" {
-  @authtest.check_credential_store(@auth.MemoryCredentialStore())
+  let store = @auth.MemoryCredentialStore()
+  @authtest.check_credential_store(store)
+  @authtest.check_conditional_credential_updates(store)
 }
