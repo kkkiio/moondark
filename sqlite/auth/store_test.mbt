@@ -10,5 +10,6 @@ async test "sqlite credential store passes the conformance suite" {
     db.batch_execute(@fs.read_file("auth/schema.sql").text())
     let store = @auth.SqliteCredentialStore(db)
     @authtest.check_credential_store(store)
+    @authtest.check_passkey_credential_store(store)
   })
 }

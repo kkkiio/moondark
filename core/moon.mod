@@ -13,6 +13,8 @@ import {
   "moonbitlang/moonback@0.8.11",
   "moonbitlang/x@0.5.9",
   "KKKIIO/slog@0.1.0",
+  "moonbitstack/mooncred@0.9.0",
+  "moonbitstack/mooncrypt@0.5.3",
 }
 
 preferred_target = "native"

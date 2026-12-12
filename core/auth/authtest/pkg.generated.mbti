@@ -8,6 +8,8 @@ import {
 // Values
 pub async fn check_credential_store(&@auth.CredentialStore) -> Unit
 
+pub async fn check_passkey_credential_store(&@auth.PasskeyCredentialStore) -> Unit
+
 // Errors
 
 // Types and methods

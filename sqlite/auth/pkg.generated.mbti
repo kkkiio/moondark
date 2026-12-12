@@ -13,12 +13,14 @@ import {
 type SqliteCredentialStore
 pub fn SqliteCredentialStore::SqliteCredentialStore(@database.DB, table? : String) -> Self
 pub async fn SqliteCredentialStore::add_credential(Self, @KKKIIO/moondark/auth.CredentialModel) -> Bool
+pub async fn SqliteCredentialStore::advance_passkey(Self, @KKKIIO/moondark/auth.CredentialModel, String, Int64) -> Bool
 pub async fn SqliteCredentialStore::credentials_of(Self, String) -> Array[@KKKIIO/moondark/auth.CredentialModel]
 pub async fn SqliteCredentialStore::delete_credentials_of(Self, String) -> Unit
 pub async fn SqliteCredentialStore::find_credential(Self, @KKKIIO/moondark/auth.CredentialKind, String, String) -> @KKKIIO/moondark/auth.CredentialModel?
 pub async fn SqliteCredentialStore::remove_credential(Self, @KKKIIO/moondark/auth.CredentialKind, String, String) -> Bool
 pub async fn SqliteCredentialStore::update_credential(Self, @KKKIIO/moondark/auth.CredentialKind, String, String, secret? : String, verified? : Bool, last_used_at? : Int64) -> Bool
 pub impl @KKKIIO/moondark/auth.CredentialStore for SqliteCredentialStore
+pub impl @KKKIIO/moondark/auth.PasskeyCredentialStore for SqliteCredentialStore
 
 // Type aliases
 

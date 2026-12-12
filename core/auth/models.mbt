@@ -7,7 +7,7 @@ pub(all) enum CredentialKind {
   /// Third-party OAuth2/OIDC identity; `provider` names it ("google",
   /// "github", …) and `identifier` is the provider's `sub` claim.
   OAuth
-  /// WebAuthn/passkey credential; `identifier` is the credential id.
+  /// WebAuthn credential; `identifier` is a hash of the RP ID and credential ID.
   Passkey
   /// Verified mailbox used for passwordless email login.
   Email
@@ -66,10 +66,10 @@ pub(all) struct CredentialModel {
   /// OAuth provider name ("google", "github", …); "" for other kinds
   provider : String
   /// the identifier within `(kind, provider)`: email/username for `Password`,
-  /// the provider's `sub` claim for `OAuth`, the credential id for `Passkey`, an address for `Email`
+  /// the provider's `sub` claim for `OAuth`, the credential ID hash for `Passkey`, an address for `Email`
   identifier : String
   /// credential material, interpretation depends on `kind`: bcrypt hash for
-  /// `Password`, provider tokens/claims JSON for `OAuth`, public key for
+  /// `Password`, provider tokens/claims JSON for `OAuth`, public key and metadata for
   /// `Passkey`. An `Email` binding has an empty secret. An empty password
   /// secret disables password authentication.
   secret : String

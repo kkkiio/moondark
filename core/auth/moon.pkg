@@ -2,6 +2,13 @@ supported_targets = "native"
 
 import {
   "moonbitlang/x/bcrypt",
+  "moonbitlang/x/codec/base64",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+  "moonbitlang/async/io",
+  "moonbitstack/mooncred/cbor",
+  "moonbitstack/mooncrypt/asn1",
+  "moonbitstack/mooncrypt/sign/ecdsa",
   "moonbitlang/x/crypto",
   "moonbitlang/x/encoding/percent",
   "moonbitlang/core/encoding/utf8",
