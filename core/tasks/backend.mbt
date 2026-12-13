@@ -69,6 +69,7 @@ pub impl DBTaskBackend for DummyBackend with fn enqueue(self, _tx, task, args) {
     run_after: task.run_after,
     enqueued_at: (self.now)(),
     started_at: None,
+    lease_expires_at: None,
     finished_at: None,
     attempts: 0,
     max_attempts: task.max_attempts,
@@ -91,62 +92,94 @@ pub impl DBTaskBackend for DummyBackend with fn get_result(self, task_name, id) 
 pub extend DummyBackend with DBTaskBackend::{enqueue, get_result}
 
 ///|
-/// Claim the first runnable row in enqueue order — the in-memory
-/// equivalent of the SQL backends' atomic `UPDATE`: due `Ready` rows
-/// first (insertion order), or a stale `Running` row when
-/// `stale_before` allows reclaiming it within its `max_attempts`
-/// budget.
 pub impl TaskStore for DummyBackend with fn claim(
   self,
   worker_id~,
   now~,
-  stale_before~,
+  lease_expires_at~,
 ) {
   for i, result in self.results {
-    let runnable = match result.status {
-      Ready => result.run_after.map_or(true, t => t <= now)
-      Running =>
-        match stale_before {
-          Some(cutoff) =>
-            result.started_at.map_or(false, s => s <= cutoff) &&
-            result.attempts < result.max_attempts
-          None => false
+    let mut errors = result.errors
+    match result.status {
+      Ready => if result.run_after is Some(due) && due > now { continue }
+      Running => {
+        guard lease_expires_at is Some(_) &&
+          result.lease_expires_at is Some(expiry) &&
+          expiry <= now else {
+          continue
         }
-      _ => false
-    }
-    if runnable {
-      let claimed = TaskResult::{
-        ..result,
-        status: Running,
-        attempts: result.attempts + 1,
-        started_at: Some(now),
-        worker_ids: [..result.worker_ids, worker_id],
+        errors = [..errors, { exception: "task lease expired", traceback: "", }]
+        if result.attempts >= result.max_attempts {
+          self.results[i] = {
+            ..result,
+            status: Failed,
+            finished_at: Some(now),
+            lease_expires_at: None,
+            errors,
+          }
+          continue
+        }
       }
-      self.results[i] = claimed
-      return Some(claimed)
+      _ => continue
+    }
+    let claimed = TaskResult::{
+      ..result,
+      status: Running,
+      attempts: result.attempts + 1,
+      started_at: Some(now),
+      lease_expires_at,
+      errors,
+      worker_ids: [..result.worker_ids, worker_id],
+    }
+    self.results[i] = claimed
+    return Some(claimed)
+  }
+  None
+}
+
+///|
+fn DummyBackend::owned(
+  self : Self,
+  attempt : TaskResult,
+  now : Int64,
+) -> Int32? {
+  for i, stored in self.results {
+    if stored.id == attempt.id &&
+      stored.status is Running &&
+      stored.attempts == attempt.attempts &&
+      stored.worker_ids == attempt.worker_ids &&
+      stored.lease_expires_at.map_or(true, expiry => now < expiry) {
+      return Some(i)
     }
   }
   None
 }
 
 ///|
-/// Persist `result`'s new state back into the recorded row by id.
-pub impl TaskStore for DummyBackend with fn save(self, result) {
-  for i, stored in self.results {
-    if stored.id == result.id {
-      if stored.status is Running &&
-        stored.attempts == result.attempts &&
-        stored.worker_ids == result.worker_ids {
-        self.results[i] = result
-      }
-      return
-    }
+pub impl TaskStore for DummyBackend with fn renew(
+  self,
+  attempt,
+  now~,
+  lease_expires_at~,
+) {
+  guard self.owned(attempt, now) is Some(i) else { return false }
+  let stored = self.results[i]
+  guard stored.lease_expires_at is Some(old) && lease_expires_at > old else {
+    return false
   }
-  fail("tasks: no result with id '\{result.id}'")
+  self.results[i] = { ..stored, lease_expires_at: Some(lease_expires_at), }
+  true
 }
 
 ///|
-pub extend DummyBackend with TaskStore::{claim, save}
+pub impl TaskStore for DummyBackend with fn save(self, result, now~) {
+  guard self.owned(result, now) is Some(i) else { return false }
+  self.results[i] = { ..result, lease_expires_at: None, }
+  true
+}
+
+///|
+pub extend DummyBackend with TaskStore::{claim, renew, save}
 
 ///|
 /// Drop all stored results.

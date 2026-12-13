@@ -28,7 +28,7 @@ async test {
     let worker = @moondark_tasks.Worker::new(
       store=backend,
       tasks=[email.bind((_ctx, args) => args)],
-      reclaim_after=Some(300_000),
+      lease_duration=Some(300_000),
     )
     group.spawn_bg(no_wait=true, () => worker.run())
   })

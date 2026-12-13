@@ -74,55 +74,89 @@ pub extend PostgresTaskBackend with @moondark_tasks.DBTaskBackend::{
 }
 
 ///|
-/// Claim the next runnable row in one atomic statement. The
-/// subquery's `FOR UPDATE SKIP LOCKED` picks the earliest-enqueued due
-/// `ready` row — or a stale `running` one still within its
-/// `max_attempts` budget — while concurrent workers skip rows a
-/// sibling claim has already locked. `stale_before` of `None`
-/// disables reclaim entirely.
 pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn claim(
   self,
   worker_id~,
   now~,
-  stale_before~,
+  lease_expires_at~,
 ) {
-  let rows = self.db.query_opt(
-    "UPDATE \{self.table} SET status='running', attempts=attempts+1, started_at=$1, worker_ids = worker_ids || jsonb_build_array($2::text) WHERE id = (SELECT id FROM \{self.table} WHERE (status='ready' AND (run_after IS NULL OR run_after <= $3)) OR (status='running' AND $4::bigint IS NOT NULL AND started_at <= $4 AND attempts < max_attempts) ORDER BY enqueued_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *",
-    params=[now, worker_id, now, stale_before],
-  )
-
-  guard rows is Some(row) else { return None }
-  Some(result_from_row(row))
+  let sql =
+    $|UPDATE \{self.table} SET
+    #|  status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'running' END,
+    #|  finished_at = CASE WHEN attempts >= max_attempts THEN $1 END,
+    #|  started_at = CASE WHEN attempts >= max_attempts THEN started_at ELSE $1 END,
+    #|  lease_expires_at = CASE WHEN attempts < max_attempts THEN $3 END,
+    #|  worker_ids = CASE WHEN attempts >= max_attempts THEN worker_ids ELSE worker_ids || jsonb_build_array($2::text) END,
+    #|  errors = CASE WHEN status = 'running' THEN errors || '[{"exception":"task lease expired","traceback":""}]'::jsonb ELSE errors END,
+    #|  attempts = CASE WHEN attempts >= max_attempts THEN attempts ELSE attempts + 1 END
+    $|WHERE id = (SELECT id FROM \{self.table}
+    #|  WHERE (status = 'ready' AND (run_after IS NULL OR run_after <= $1))
+    #|     OR (status = 'running' AND $3::bigint IS NOT NULL AND lease_expires_at <= $1)
+    #|  ORDER BY enqueued_at FOR UPDATE SKIP LOCKED LIMIT 1)
+    #|RETURNING *
+  while self.db.query_opt(sql, params=[now, worker_id, lease_expires_at])
+        is Some(row) {
+    let result = result_from_row(row)
+    if result.status is Running {
+      return Some(result)
+    }
+  }
+  None
 }
 
 ///|
-/// Persist the mutable fields of `result` back to its row: the
-/// terminal `successful`/`failed` state or a `ready` reschedule for a
-/// retry.
+pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn renew(
+  self,
+  attempt,
+  now~,
+  lease_expires_at~,
+) {
+  let sql =
+    $|UPDATE \{self.table} SET lease_expires_at = $1
+    #|WHERE id = $2 AND status = 'running' AND attempts = $3 AND worker_ids = $4
+    #|  AND lease_expires_at > $5 AND lease_expires_at < $1
+  self.db.execute(sql, params=[
+    lease_expires_at,
+    attempt.id,
+    attempt.attempts,
+    Json(attempt.worker_ids),
+    now,
+  ]).rows_affected ==
+  Some(1)
+}
+
+///|
 pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn save(
   self,
   result,
+  now~,
 ) {
-  ignore(
-    self.db.execute(
-      "UPDATE \{self.table} SET status=$1, run_after=$2, started_at=$3, finished_at=$4, attempts=$5, return_value=$6, errors=$7, worker_ids=$8 WHERE id=$9 AND status='running' AND attempts=$5 AND worker_ids=$8",
-      params=[
-        status_text(result.status),
-        result.run_after,
-        result.started_at,
-        result.finished_at,
-        result.attempts,
-        result.return_value,
-        Json(result.errors),
-        Json(result.worker_ids),
-        result.id,
-      ],
-    ),
-  )
+  let sql =
+    $|UPDATE \{self.table} SET status = $1, run_after = $2, started_at = $3,
+    #|  finished_at = $4, return_value = $5, errors = $6, lease_expires_at = NULL
+    #|WHERE id = $7 AND status = 'running' AND attempts = $8 AND worker_ids = $9
+    #|  AND (lease_expires_at IS NULL OR lease_expires_at > $10)
+  self.db.execute(sql, params=[
+    status_text(result.status),
+    result.run_after,
+    result.started_at,
+    result.finished_at,
+    result.return_value,
+    Json(result.errors),
+    result.id,
+    result.attempts,
+    Json(result.worker_ids),
+    now,
+  ]).rows_affected ==
+  Some(1)
 }
 
 ///|
-pub extend PostgresTaskBackend with @moondark_tasks.TaskStore::{claim, save}
+pub extend PostgresTaskBackend with @moondark_tasks.TaskStore::{
+  claim,
+  renew,
+  save,
+}
 
 ///|
 /// A random task id (UUIDv4).
@@ -203,6 +237,7 @@ fn result_from_row(
     run_after,
     enqueued_at,
     started_at,
+    lease_expires_at: row.get_name("lease_expires_at"),
     finished_at,
     attempts: attempts.to_int(),
     max_attempts: max_attempts.to_int(),

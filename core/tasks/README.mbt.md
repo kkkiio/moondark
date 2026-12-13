@@ -31,6 +31,14 @@ async test {
 }
 ```
 
+## Worker leases
+
+Workers renew each running task automatically. The default five-minute lease renews every 100 seconds. Set `lease_duration=Some(60_000)` on `Worker::new` for a one-minute lease with 20-second renewals. A task can run for as many renewals as it needs.
+
+When a worker loses its lease, MoonDark requests cancellation. Another worker can recover the expired task on its next poll, or mark it failed if the retry budget is exhausted. Use the task ID as an idempotency key for external writes that could be repeated after a crash.
+
+Use `lease_duration=None` only when you want to leave interrupted tasks for manual recovery.
+
 ## Observability
 
 The worker emits one log line per attempt (`category="moondark.tasks"`,

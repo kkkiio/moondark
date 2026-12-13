@@ -64,6 +64,8 @@ pub(all) struct TaskResult {
   /// unix timestamp in ms.
   enqueued_at : Int64
   started_at : Int64?
+  /// Unix ms at which this attempt loses ownership, or None without a lease.
+  lease_expires_at : Int64?
   finished_at : Int64?
   /// number of times the task has been claimed, counting the in-flight
   /// attempt of a `Running` result.

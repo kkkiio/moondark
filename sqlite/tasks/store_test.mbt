@@ -166,14 +166,16 @@ async test "worker claims due rows in enqueue order" {
     let deferred = db.with_transaction(tx => {
       def.enqueue(backend, tx, args={ "tag": "deferred" }, run_after=10_000)
     })
-    let claim = () => backend.claim(worker_id="w", now=1000L, stale_before=None)
+    let claim = () => {
+      backend.claim(worker_id="w", now=1000L, lease_expires_at=None)
+    }
     guard claim() is Some(a) else { fail("expected a claim") }
     assert_eq(a.id, first)
     guard claim() is Some(b) else { fail("expected a claim") }
     assert_eq(b.id, second)
     // the deferred row is left, and it is not due yet
     assert_true(claim() is None)
-    guard backend.claim(worker_id="w", now=10_000L, stale_before=None)
+    guard backend.claim(worker_id="w", now=10_000L, lease_expires_at=None)
       is Some(due) else {
       fail("expected the deferred row once due")
     }
@@ -192,7 +194,7 @@ async test "worker reclaim policy decides stale running rows" {
       def.enqueue(backend, tx, args=Json::object({}))
     })
     // simulate a crashed worker: claimed, then abandoned mid-run
-    guard backend.claim(worker_id="dead", now=0L, stale_before=None)
+    guard backend.claim(worker_id="dead", now=0L, lease_expires_at=Some(60))
       is Some(claimed) else {
       fail("expected the row to be claimable")
     }
@@ -203,7 +205,7 @@ async test "worker reclaim policy decides stale running rows" {
     let once = @moondark_tasks.Worker::new(
       store=backend,
       tasks=[handler],
-      reclaim_after=None,
+      lease_duration=None,
       now=() => 100_000,
     )
     assert_true(!once.run_once())
@@ -211,7 +213,7 @@ async test "worker reclaim policy decides stale running rows" {
     let worker = @moondark_tasks.Worker::new(
       store=backend,
       tasks=[handler],
-      reclaim_after=Some(60_000),
+      lease_duration=Some(60_000),
       now=() => 100_000,
     )
     assert_true(worker.run_once())
@@ -235,32 +237,41 @@ async test "a reclaimed task keeps the newer attempt when an old worker complete
     let id = db.with_transaction(tx => {
       def.enqueue(backend, tx, args=Json::null())
     })
-    let old = backend.claim(worker_id="old", now=0, stale_before=None).unwrap()
-    let current = backend
-      .claim(worker_id="current", now=100000, stale_before=Some(50000))
+    let old = backend
+      .claim(worker_id="old", now=0, lease_expires_at=Some(50000))
       .unwrap()
-    backend.save({
-      ..old,
-      status: Successful,
-      return_value: Some(Json("stale")),
-    })
+    let current = backend
+      .claim(worker_id="current", now=100000, lease_expires_at=Some(150000))
+      .unwrap()
+    assert_true(
+      !backend.save(
+        { ..old, status: Successful, return_value: Some(Json("stale")), },
+        now=100001,
+      ),
+    )
     let stored = def.get_result(backend, id).unwrap()
     assert_eq(stored.attempts, 2)
     assert_eq(stored.status, @moondark_tasks.TaskResultStatus::Running)
     assert_eq(stored.worker_ids, ["old", "current"])
-    backend.save({
-      ..current,
-      status: Successful,
-      return_value: Some(Json("current")),
-    })
+    assert_true(
+      backend.save(
+        { ..current, status: Successful, return_value: Some(Json("current")), },
+        now=100001,
+      ),
+    )
     assert_eq(
       def.get_result(backend, id).unwrap().return_value,
       Some(Json("current")),
     )
-    backend.save({ ..old, status: Failed, })
+    assert_true(!backend.save({ ..old, status: Failed, }, now=100001))
     assert_eq(
       def.get_result(backend, id).unwrap().status,
       @moondark_tasks.TaskResultStatus::Successful,
     )
   })
+}
+
+///|
+async test "leases renew during execution and fence expired attempts" {
+  with_backend((backend, db) => @taskstest.check_leases(db, backend, backend))
 }

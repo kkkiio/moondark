@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS task_results (
     run_after BIGINT NULL,
     enqueued_at BIGINT NOT NULL,
     started_at BIGINT NULL,
+    lease_expires_at BIGINT,
     finished_at BIGINT NULL,
     attempts INTEGER NOT NULL,
     max_attempts INTEGER NOT NULL,

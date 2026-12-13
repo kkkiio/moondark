@@ -10,6 +10,7 @@ import {
   "moonbitlang/async",
   "moonbitlang/async/fs",
   "KKKIIO/moondark_sqlite/database" @sqlite_database,
+  "KKKIIO/moondark/tasks/taskstest",
 } for "test"
 
 supported_targets = "native"

@@ -16,11 +16,12 @@ pub struct PostgresTaskBackend {
   table : String
   now : () -> Int64
 }
-pub async fn PostgresTaskBackend::claim(Self, worker_id~ : String, now~ : Int64, stale_before~ : Int64?) -> @KKKIIO/moondark/tasks.TaskResult?
+pub async fn PostgresTaskBackend::claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> @KKKIIO/moondark/tasks.TaskResult?
 pub async fn PostgresTaskBackend::enqueue(Self, @database.Transaction, @KKKIIO/moondark/tasks.TaskArgs, @json.Json) -> String
 pub async fn PostgresTaskBackend::get_result(Self, String, String) -> @KKKIIO/moondark/tasks.TaskResult?
 pub fn PostgresTaskBackend::new(@database.DB, table? : String, now? : () -> Int64) -> Self
-pub async fn PostgresTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult) -> Unit
+pub async fn PostgresTaskBackend::renew(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
+pub async fn PostgresTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64) -> Bool
 pub impl @KKKIIO/moondark/tasks.DBTaskBackend for PostgresTaskBackend
 pub impl @KKKIIO/moondark/tasks.TaskStore for PostgresTaskBackend
 

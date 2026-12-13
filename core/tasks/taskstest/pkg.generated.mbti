@@ -1,0 +1,18 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "KKKIIO/moondark/tasks/taskstest"
+
+import {
+  "KKKIIO/moondark/database",
+  "KKKIIO/moondark/tasks",
+}
+
+// Values
+pub async fn check_leases(@database.DB, &@tasks.DBTaskBackend, &@tasks.TaskStore) -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

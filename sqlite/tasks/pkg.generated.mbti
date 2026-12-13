@@ -12,11 +12,12 @@ import {
 
 // Types and methods
 type SqliteTaskBackend
-pub async fn SqliteTaskBackend::claim(Self, worker_id~ : String, now~ : Int64, stale_before~ : Int64?) -> @KKKIIO/moondark/tasks.TaskResult?
+pub async fn SqliteTaskBackend::claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> @KKKIIO/moondark/tasks.TaskResult?
 pub async fn SqliteTaskBackend::enqueue(Self, @database.Transaction, @KKKIIO/moondark/tasks.TaskArgs, @json.Json) -> String
 pub async fn SqliteTaskBackend::get_result(Self, String, String) -> @KKKIIO/moondark/tasks.TaskResult?
 pub fn SqliteTaskBackend::new(@database.DB, table? : String, now? : () -> Int64) -> Self
-pub async fn SqliteTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult) -> Unit
+pub async fn SqliteTaskBackend::renew(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
+pub async fn SqliteTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64) -> Bool
 pub impl @KKKIIO/moondark/tasks.DBTaskBackend for SqliteTaskBackend
 pub impl @KKKIIO/moondark/tasks.TaskStore for SqliteTaskBackend
 

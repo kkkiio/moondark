@@ -20,12 +20,13 @@ pub struct DummyBackend {
   results : Array[TaskResult]
   now : () -> Int64
 }
-pub async fn DummyBackend::claim(Self, worker_id~ : String, now~ : Int64, stale_before~ : Int64?) -> TaskResult?
+pub async fn DummyBackend::claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> TaskResult?
 pub fn DummyBackend::clear(Self) -> Unit
 pub async fn DummyBackend::enqueue(Self, @database.Transaction, TaskArgs, @json.Json) -> String
 pub async fn DummyBackend::get_result(Self, String, String) -> TaskResult?
 pub fn DummyBackend::new(now? : () -> Int64) -> Self
-pub async fn DummyBackend::save(Self, TaskResult) -> Unit
+pub async fn DummyBackend::renew(Self, TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
+pub async fn DummyBackend::save(Self, TaskResult, now~ : Int64) -> Bool
 pub impl DBTaskBackend for DummyBackend
 pub impl TaskStore for DummyBackend
 
@@ -76,6 +77,7 @@ pub(all) struct TaskResult {
   run_after : Int64?
   enqueued_at : Int64
   started_at : Int64?
+  lease_expires_at : Int64?
   finished_at : Int64?
   attempts : Int32
   max_attempts : Int32
@@ -106,7 +108,7 @@ pub struct Worker {
   id : String
   poll_interval : Int32
   backoff : (Int32) -> Int64
-  reclaim_after : Int64?
+  lease_duration : Int64?
   unhealthy_after : Int64
   mut last_success : Int64
   mut executing : Bool
@@ -115,7 +117,7 @@ pub struct Worker {
 }
 pub fn Worker::is_healthy(Self) -> Bool
 pub fn Worker::last_heartbeat(Self) -> Int64
-pub fn Worker::new(store~ : &TaskStore, tasks~ : Array[TaskHandler], id? : String, poll_interval? : Int32, backoff? : (Int32) -> Int64, reclaim_after? : Int64?, unhealthy_after? : Int64, now? : () -> Int64) -> Self
+pub fn Worker::new(store~ : &TaskStore, tasks~ : Array[TaskHandler], id? : String, poll_interval? : Int32, backoff? : (Int32) -> Int64, lease_duration? : Int64?, unhealthy_after? : Int64, now? : () -> Int64) -> Self raise InvalidTask
 pub async fn Worker::run(Self) -> Unit
 pub async fn Worker::run_once(Self) -> Bool
 
@@ -128,6 +130,7 @@ pub(open) trait DBTaskBackend {
 }
 
 pub(open) trait TaskStore {
-  async fn claim(Self, worker_id~ : String, now~ : Int64, stale_before~ : Int64?) -> TaskResult?
-  async fn save(Self, TaskResult) -> Unit
+  async fn claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> TaskResult?
+  async fn renew(Self, TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
+  async fn save(Self, TaskResult, now~ : Int64) -> Bool
 }

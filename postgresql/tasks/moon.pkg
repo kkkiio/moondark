@@ -11,6 +11,7 @@ import {
   "moonbitlang/async/fs",
   "KKKIIO/moondark_postgresql/database" @postgresql_database,
   "xziheng/testcontainers/postgres",
+  "KKKIIO/moondark/tasks/taskstest",
 } for "test"
 
 supported_targets = "native"

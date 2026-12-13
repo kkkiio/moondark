@@ -79,7 +79,7 @@ MoonDark 是基于 MoonBack 的 MoonBit 后端框架（功能参考 [Django](htt
 - **Task** — 后台任务契约（名称、重试预算与参数类型 `T`），生产侧通过 `enqueue` 在事务内入队，消费侧通过 `bind` 绑定处理函数得到 `TaskHandler`。
 - **TaskHandler** — `Task::bind` 生成的 worker 侧任务处理器，擦除参数类型后注册到 `Worker`。
 - **TaskResult** — 一次入队的执行记录（status、attempts、return_value、errors），backend 存取的快照。
-- **TaskStore** — worker 侧存储协议：`claim`（原子领任务，FIFO + 僵尸行回收）与 `save`（写回终态）。
+- **TaskStore** — worker 侧存储协议：`claim`（领取任务并回收过期租约）、`renew`（续租）与 `save`（提交结果或安排重试）。
 - **FileStore** — `files` 中的文件存储后端 trait：`presign_put`/`presign_get` 签发直传凭证，`put`/`get`/`exists`/`delete` 后端直读写。
 - **Catalog** — `files` 中 key → blob 的目录 trait（`upsert`/`lookup`/`remove`）；`upsert` 是 CAS 的原子提交点。
 - **CasFileStore** — 内容寻址的本地磁盘 `FileStore` 后端：字节按 sha256 存 `blobs/`，key 映射走 `Catalog`；`routes()` 返回的 moonback `Module` 挂出直传路由，完成 presign 闭环。

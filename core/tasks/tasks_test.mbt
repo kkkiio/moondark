@@ -188,7 +188,7 @@ async test "worker reclaims stale running rows only when enabled" {
       def.enqueue(backend, tx, args=Json::object({}))
     })
     // simulate a crashed worker: claimed, then abandoned mid-run
-    guard backend.claim(worker_id="dead", now=0L, stale_before=None)
+    guard backend.claim(worker_id="dead", now=0L, lease_expires_at=Some(60))
       is Some(claimed) else {
       fail("expected the row to be claimable")
     }
@@ -199,7 +199,7 @@ async test "worker reclaims stale running rows only when enabled" {
     let once = @tasks.Worker::new(
       store=backend,
       tasks=[handler],
-      reclaim_after=None,
+      lease_duration=None,
       now=() => 100_000,
     )
     assert_true(!once.run_once())
@@ -208,7 +208,7 @@ async test "worker reclaims stale running rows only when enabled" {
       store=backend,
       tasks=[handler],
       id="w2",
-      reclaim_after=Some(60_000),
+      lease_duration=Some(60_000),
       now=() => 100_000,
     )
     assert_true(worker.run_once())
@@ -346,5 +346,158 @@ async test "worker emits one log line per attempt with base fields and tags" {
     assert_true(second.level == @slog.Info)
     assert_eq(second.attrs.get("order.id"), Some(Json::string("o42")))
     assert_eq(second.attrs.get("error"), None)
+  })
+}
+
+///|
+async test "leases renew during execution and fence expired attempts" {
+  run_db((db, _) => {
+    let backend = @tasks.DummyBackend::new()
+    @taskstest.check_leases(db, backend, backend)
+  })
+}
+
+///|
+async test "a competing claim cancels the former handler without reporting a result" {
+  run_db((db, _) => {
+    let backend = @tasks.DummyBackend::new()
+    let task : @tasks.Task[Json] = @tasks.Task::new(name="transfer")
+    let id = db.with_transaction(tx => {
+      task.enqueue(backend, tx, args=Json::null())
+    })
+    let mut cancelled = false
+    let mut now = 0L
+    let worker = @tasks.Worker::new(
+      store=backend,
+      lease_duration=Some(90),
+      now=() => now,
+      tasks=[
+        task.bind((_ctx, args) => {
+          ignore(
+            backend.claim(
+              worker_id="replacement",
+              now=90,
+              lease_expires_at=Some(180),
+            ),
+          )
+          now = 30
+          defer {
+            cancelled = @async.is_being_cancelled()
+          }
+          @async.sleep(3000)
+          args
+        }),
+      ],
+    )
+    assert_true(@async.with_timeout(1000, () => worker.run_once()))
+    assert_true(cancelled)
+    let stored = task.get_result(backend, id).unwrap()
+    assert_eq(stored.status, @tasks.TaskResultStatus::Running)
+    assert_eq(stored.worker_ids, [worker.id, "replacement"])
+    assert_eq(stored.lease_expires_at, Some(180))
+  })
+}
+
+///|
+priv struct FlakyLeaseStore {
+  backend : @tasks.DummyBackend
+  mut calls : Int32
+  stall : Bool
+}
+
+///|
+impl @tasks.TaskStore for FlakyLeaseStore with fn claim(
+  self,
+  worker_id~,
+  now~,
+  lease_expires_at~,
+) {
+  self.backend.claim(worker_id~, now~, lease_expires_at~)
+}
+
+///|
+impl @tasks.TaskStore for FlakyLeaseStore with fn renew(
+  self,
+  attempt,
+  now~,
+  lease_expires_at~,
+) {
+  self.calls += 1
+  if self.stall {
+    @async.sleep(3000)
+  }
+  if self.calls == 1 {
+    fail("temporarily unavailable")
+  }
+  self.backend.renew(attempt, now~, lease_expires_at~)
+}
+
+///|
+impl @tasks.TaskStore for FlakyLeaseStore with fn save(self, result, now~) {
+  self.backend.save(result, now~)
+}
+
+///|
+async test "a transient renewal failure retries within the same attempt" {
+  run_db((db, _) => {
+    let store = FlakyLeaseStore::{
+      backend: @tasks.DummyBackend::new(),
+      calls: 0,
+      stall: false,
+    }
+    let task : @tasks.Task[Json] = @tasks.Task::new(name="retry")
+    let id = db.with_transaction(tx => {
+      task.enqueue(store.backend, tx, args=Json::null())
+    })
+    let mut now = 0L
+    let worker = @tasks.Worker::new(
+      store~,
+      lease_duration=Some(90),
+      now=() => now,
+      tasks=[
+        task.bind((_ctx, args) => {
+          now = 30
+          while store.calls < 2 {
+            @async.sleep(1)
+          }
+          args
+        }),
+      ],
+    )
+    assert_true(@async.with_timeout(1000, () => worker.run_once()))
+    let stored = task.get_result(store.backend, id).unwrap()
+    assert_eq(stored.status, @tasks.TaskResultStatus::Successful)
+    assert_eq(stored.attempts, 1)
+  })
+}
+
+///|
+async test "a stalled renewal cannot keep an expired handler alive" {
+  run_db((db, _) => {
+    let store = FlakyLeaseStore::{
+      backend: @tasks.DummyBackend::new(),
+      calls: 0,
+      stall: true,
+    }
+    let task : @tasks.Task[Json] = @tasks.Task::new(name="stall")
+    let id = db.with_transaction(tx => {
+      task.enqueue(store.backend, tx, args=Json::null())
+    })
+    let mut cancelled = false
+    let worker = @tasks.Worker::new(store~, lease_duration=Some(150), tasks=[
+      task.bind((_ctx, args) => {
+        defer {
+          cancelled = @async.is_being_cancelled()
+        }
+        @async.sleep(3000)
+        args
+      }),
+    ])
+    assert_true(@async.with_timeout(1500, () => worker.run_once()))
+    assert_true(cancelled)
+    assert_eq(store.calls, 1)
+    let stored = task.get_result(store.backend, id).unwrap()
+    assert_eq(stored.status, @tasks.TaskResultStatus::Running)
+    assert_eq(stored.errors.length(), 0)
   })
 }
