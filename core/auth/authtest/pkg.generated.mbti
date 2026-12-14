@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub async fn check_conditional_credential_updates(&@auth.CredentialStore) -> Unit
+
 pub async fn check_credential_store(&@auth.CredentialStore) -> Unit
 
 // Errors

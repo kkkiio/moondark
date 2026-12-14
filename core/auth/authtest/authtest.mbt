@@ -147,3 +147,84 @@ pub async fn check_credential_store(store : &@auth.CredentialStore) -> Unit {
   assert_eq(remaining.last_used_at, 1_700_000_000_300)
   cleanup()
 }
+
+///|
+/// Check conditional updates against a snapshot containing opaque stored text.
+pub async fn check_conditional_credential_updates(
+  store : &@auth.CredentialStore,
+) -> Unit {
+  let initial =
+    #|{ "sign_count": 0, "public_key": "key" }
+  let equivalent =
+    #|{"public_key":"key","sign_count":0}
+  let updated =
+    #|{"public_key":"key","sign_count":3}
+  let credential : @auth.CredentialModel = {
+    user_id: "conditional-test-user",
+    kind: Passkey,
+    provider: "",
+    identifier: "conditional-test-id",
+    secret: initial,
+    verified: true,
+    created_at: 100L,
+    last_used_at: 0L,
+  }
+  assert_true(store.add_credential(credential))
+  guard store.find_credential(Passkey, "", credential.identifier)
+    is Some(snapshot) else {
+    fail("expected stored credential")
+  }
+  assert_eq(snapshot.secret, initial)
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      secret=updated,
+      expected={ ..snapshot, secret: equivalent, },
+    ),
+  )
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      secret=updated,
+      expected={ ..snapshot, identifier: "other-id", },
+    ),
+  )
+  assert_true(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      secret=updated,
+      last_used_at=200L,
+      expected=snapshot,
+    ),
+  )
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      last_used_at=300L,
+      expected=snapshot,
+    ),
+  )
+  guard store.find_credential(Passkey, "", credential.identifier) is Some(saved) else {
+    fail("expected updated credential")
+  }
+  assert_eq(saved.secret, updated)
+  assert_eq(saved.last_used_at, 200L)
+  assert_true(store.remove_credential(Passkey, "", credential.identifier))
+  assert_false(
+    store.update_credential(
+      Passkey,
+      "",
+      credential.identifier,
+      last_used_at=300L,
+      expected=saved,
+    ),
+  )
+}

@@ -137,6 +137,105 @@ Drop `auth` for OAuth-only apps (`/auth/login` is not mounted), drop
 set. Mount the underlying handlers manually when a different URL layout
 is needed.
 
+## Email magic links
+
+Mount a `MagicLinkFlow` after the session middleware. The application supplies a
+`MagicLinkStore`, its mail sender, and a rate limiter keyed by email and client
+IP. Use secure session cookies with HTTPS.
+
+```mbt nocheck
+let email_login = @auth.MagicLinkFlow(
+  auth~,
+  session_auth~,
+  token_store~,
+  public_origin="https://example.com",
+  send_link=(email, url) => mailer.send_sign_in_link(email, url),
+  allow_request=(req, email) => rate_limiter.allow(req, email),
+)
+ctx.use_(email_login.routes())
+```
+
+POST `email` and an optional local `next` path to `/auth/email/login`. A
+successful request returns 202. The email opens the application's confirmation
+page at `/login/confirm?token=…` by default. Override `confirmation_path` to mount
+that page elsewhere on the same origin. The page submits `token` to
+`POST /auth/email/confirm` when the user confirms. Both endpoints accept JSON and
+URL-encoded forms. The same browser session must request and redeem the link.
+A successful redemption returns the user ID as JSON, or a 303 when a safe
+`next` was supplied. Keep the confirmation page free of third-party resources,
+and serve it with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+
+Use `auth.bind_email(user_id, email~)` to enable login for a previously verified
+mailbox. Supply `create_user=verified_email => …` to allow registration after a
+link is redeemed. The application owns user creation and should make it
+idempotent for the same email. Return `None` to decline registration. Addresses
+use ASCII local parts and domains. Surrounding whitespace is trimmed and only
+the domain is lowercased.
+
+Implement `MagicLinkStore.consume` as an atomic conditional removal that checks
+the token hash, browser nonce and expiration. The store can delete expired
+records. Only the application mail sender receives the raw link.
+
+## Passkeys
+
+Use `PasskeyFlow` to register passkeys for signed-in users and log in with
+discoverable credentials. SQLite, PostgreSQL and the in-memory credential store
+support passkeys using the existing credentials table.
+
+```mbt nocheck
+let passkeys = @auth.PasskeyFlow(
+  credentials=credential_store,
+  session_auth~,
+  challenges=@auth.MemoryPasskeyChallengeStore(),
+  origin="https://example.com",
+  rp_id="example.com",
+  rp_name="Example",
+  user_handle_key=app_config.passkey_user_handle_key,
+  user_name=user => user.display_name,
+)
+ctx.use_(passkeys.routes())
+```
+
+Install session and `SessionAuth` middleware before the routes. Use HTTPS and
+secure cookies in production. Keep the random user handle key of at least 32
+bytes stable across instances and deployments. The in-memory challenge store
+is for one process. Use a shared `PasskeyChallengeStore` when requests can hit
+different processes, and rate-limit challenge requests at the app or proxy.
+
+| POST endpoint | Purpose |
+| --- | --- |
+| `/auth/passkey/register/options` | Get browser creation options for the current user |
+| `/auth/passkey/register/verify` | Submit the browser credential and bind it to that user |
+| `/auth/passkey/login/options` | Get browser request options for a discoverable passkey |
+| `/auth/passkey/login/verify` | Submit the signed browser response and establish the session |
+
+For example, an app's **Add passkey** action can use the browser's JSON helpers:
+
+```js
+async function post(path, body) {
+  const response = await fetch('/auth/passkey/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!response.ok) throw new Error('Passkey request failed')
+  return response.json()
+}
+
+const options = await post('register/options')
+const credential = await navigator.credentials.create({
+  publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+})
+await post('register/verify', credential.toJSON())
+```
+
+For login, call `login/options`, use
+`PublicKeyCredential.parseRequestOptionsFromJSON(options)` with
+`navigator.credentials.get()`, then send `credential.toJSON()` to `login/verify`.
+This release uses ES256, requires user verification, and requests no device
+attestation or authenticator extensions. Registration attaches a passkey to a
+signed-in account. Successful login returns the user ID as JSON.
+
 ## Protecting JSON APIs
 
 Pass `login_url=None` to return JSON 401 when a request has no authenticated

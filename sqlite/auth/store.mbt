@@ -124,20 +124,38 @@ pub impl @moondark_auth.CredentialStore for SqliteCredentialStore with fn update
   secret?,
   verified?,
   last_used_at?,
+  expected?,
 ) {
   guard secret is Some(_) || verified is Some(_) || last_used_at is Some(_) else {
     raise @moondark_auth.NothingToUpdate
   }
-  let result = self.db.execute(
-    "UPDATE \{self.table} SET secret = COALESCE(?, secret), verified = COALESCE(?, verified), last_used_at = COALESCE(?, last_used_at) WHERE kind = ? AND provider = ? AND identifier = ?",
-    params=[secret, verified, last_used_at, kind.name(), provider, identifier],
-  )
-  match result.rows_affected {
-    Some(n) if n > 0 => true
-    _ =>
-      // Unchanged data still counts as an update.
-      self.find_credential(kind, provider, identifier) is Some(_)
+  if expected is Some(snapshot) &&
+    (
+      snapshot.kind != kind ||
+      snapshot.provider != provider ||
+      snapshot.identifier != identifier
+    ) {
+    return false
   }
+  let owner = expected.map(snapshot => snapshot.user_id)
+  self.db.query_opt(
+    "UPDATE \{self.table} SET secret = COALESCE(?, secret), verified = COALESCE(?, verified), last_used_at = COALESCE(?, last_used_at) WHERE kind = ? AND provider = ? AND identifier = ? AND (? IS NULL OR (user_id = ? AND created_at = ? AND verified = ? AND secret COLLATE BINARY = ? AND last_used_at = ?)) RETURNING user_id",
+    params=[
+      secret,
+      verified,
+      last_used_at,
+      kind.name(),
+      provider,
+      identifier,
+      owner,
+      owner,
+      expected.map(snapshot => snapshot.created_at),
+      expected.map(snapshot => snapshot.verified),
+      expected.map(snapshot => snapshot.secret),
+      expected.map(snapshot => snapshot.last_used_at),
+    ],
+  )
+  is Some(_)
 }
 
 ///|
