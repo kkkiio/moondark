@@ -1,6 +1,6 @@
 import {
-  "KKKIIO/moondark@0.4.0",
-  "KKKIIO/moondark_sqlite@0.4.0",
+  "KKKIIO/moondark@0.5.0",
+  "KKKIIO/moondark_sqlite@0.5.0",
   "moonbitlang/async@0.22.10",
   "moonbitlang/x@0.5.9",
 }
