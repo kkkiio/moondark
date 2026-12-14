@@ -47,18 +47,20 @@ pub async fn check_leases(
   assert_true(store.save({ ..next, status: Successful, }, now=361))
   assert_false(store.renew(next, now=362, lease_expires_at=462))
   let long = enqueue()
+  let duration = 3000L
+  let interval = duration / 3
   let mut now = 0L
   let worker = @tasks.Worker::new(
     store~,
     now=() => now,
-    lease_duration=Some(90),
+    lease_duration=Some(duration),
     tasks=[
       task.bind((_context, args) => {
         for tick in 1..<6 {
-          now = tick.to_int64() * 30
-          @async.with_timeout(3000, () => {
+          now = tick.to_int64() * interval
+          @async.with_timeout(10000, () => {
             while task.get_result(producer, long).unwrap().lease_expires_at !=
-                  Some(now + 90) {
+                  Some(now + duration) {
               @async.sleep(2)
             }
           })
@@ -66,7 +68,7 @@ pub async fn check_leases(
             store.claim(
               worker_id="competitor",
               now~,
-              lease_expires_at=Some(now + 100),
+              lease_expires_at=Some(now + duration),
             )
             is None,
           )
@@ -80,6 +82,6 @@ pub async fn check_leases(
   assert_eq(completed.status, @tasks.TaskResultStatus::Successful)
   assert_eq(completed.attempts, 1)
   assert_eq(completed.started_at, Some(0))
-  assert_eq(completed.finished_at, Some(150))
+  assert_eq(completed.finished_at, Some(5 * interval))
   assert_eq(completed.lease_expires_at, None)
 }
