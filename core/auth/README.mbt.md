@@ -160,10 +160,12 @@ successful request returns 202. The email opens the application's confirmation
 page at `/login/confirm?token=…` by default. Override `confirmation_path` to mount
 that page elsewhere on the same origin. The page submits `token` to
 `POST /auth/email/confirm` when the user confirms. Both endpoints accept JSON and
-URL-encoded forms. The same browser session must request and redeem the link.
+URL-encoded forms. The token is a one-time bearer credential: the link may be
+redeemed from a different browser or device than the one that requested it.
 A successful redemption returns the user ID as JSON, or a 303 when a safe
 `next` was supplied. Keep the confirmation page free of third-party resources,
 and serve it with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+Require an explicit user action before submitting the token.
 
 Use `auth.bind_email(user_id, email~)` to enable login for a previously verified
 mailbox. Supply `create_user=verified_email => …` to allow registration after a
@@ -173,8 +175,8 @@ use ASCII local parts and domains. Surrounding whitespace is trimmed and only
 the domain is lowercased.
 
 Implement `MagicLinkStore.consume` as an atomic conditional removal that checks
-the token hash, browser nonce and expiration. The store can delete expired
-records. Only the application mail sender receives the raw link.
+the token hash and expiration. The store can delete expired records. Only the
+application mail sender receives the raw link.
 
 ## Passkeys
 

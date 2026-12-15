@@ -10,7 +10,6 @@ pub(all) suberror MagicLinkError {
 pub(all) struct MagicLinkChallenge {
   token_hash : String
   email : String
-  browser_nonce : String
   expires_at : Int64
   next : String?
   bound_user_id : String?
@@ -21,19 +20,14 @@ pub(all) struct MagicLinkChallenge {
 pub(open) trait MagicLinkStore {
   /// Insert a challenge. A duplicate hash must raise instead of replacing it.
   async fn save(Self, MagicLinkChallenge) -> Unit
-  /// Atomically remove and return the challenge matching the hash and browser
-  /// nonce, provided expires_at is strictly greater than now_ms. Return None
-  /// when those conditions fail and leave links for other browsers untouched.
-  async fn consume(
-    Self,
-    token_hash : String,
-    browser_nonce : String,
-    now_ms : Int64,
-  ) -> MagicLinkChallenge?
+  /// Atomically remove and return the challenge matching the hash, provided
+  /// expires_at is strictly greater than now_ms. Return None when those
+  /// conditions fail.
+  async fn consume(Self, token_hash : String, now_ms : Int64) -> MagicLinkChallenge?
 }
 
 ///|
-/// Email signup and login handlers backed by browser-bound one-time links.
+/// Email signup and login handlers backed by one-time links.
 pub struct MagicLinkFlow[U] {
   auth : Auth
   session_auth : SessionAuth[U]
@@ -109,29 +103,18 @@ pub fn[U : AuthUser] MagicLinkFlow::routes(
 }
 
 ///|
-let magic_link_browser_key = "_auth_magic_link_browser"
-
-///|
 async fn[U] MagicLinkFlow::request_link(
   self : MagicLinkFlow[U],
   req : @moonback.Request,
   res : @moonback.Responder,
 ) -> Unit {
-  guard @sessions.get_session(req) is Some(session) else { raise NoSession }
+  guard @sessions.get_session(req) is Some(_) else { raise NoSession }
   let fields = read_form_fields(req)
   guard fields.get("email").bind(normalize_magic_link_email) is Some(email) else {
     return res.send_json({ "error": "valid email required." }, status=400)
   }
   guard (self.allow_request)(req, email) else {
     return res.send_json({ "error": "too many requests." }, status=429)
-  }
-  let browser_nonce = match session[magic_link_browser_key] {
-    Some(String(nonce)) => nonce
-    _ => {
-      let nonce = @oauth2.generate_token()
-      session[magic_link_browser_key] = Json(nonce)
-      nonce
-    }
   }
   let bound_user_id = self.auth.find_email(email).map(cred => cred.user_id)
   guard bound_user_id is Some(_) || self.create_user is Some(_) else {
@@ -145,7 +128,6 @@ async fn[U] MagicLinkFlow::request_link(
   self.token_store.save({
     token_hash: magic_link_hash(token),
     email,
-    browser_nonce,
     expires_at: now_ms() + self.expires_in,
     next,
     bound_user_id,
@@ -160,12 +142,11 @@ async fn[U : AuthUser] MagicLinkFlow::confirm_link(
   req : @moonback.Request,
   res : @moonback.Responder,
 ) -> Unit {
-  guard @sessions.get_session(req) is Some(session) else { raise NoSession }
+  guard @sessions.get_session(req) is Some(_) else { raise NoSession }
   let fields = read_form_fields(req)
   guard fields.get("token") is Some(token) &&
     token.length() == 43 &&
-    session[magic_link_browser_key] is Some(String(nonce)) &&
-    self.token_store.consume(magic_link_hash(token), nonce, now_ms())
+    self.token_store.consume(magic_link_hash(token), now_ms())
     is Some(challenge) else {
     return res.send_json({ "error": "invalid or expired link." }, status=401)
   }

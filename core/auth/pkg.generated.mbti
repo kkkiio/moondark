@@ -76,7 +76,6 @@ pub fn CredentialModel::to_repr(Self) -> @debug.Repr
 pub(all) struct MagicLinkChallenge {
   token_hash : String
   email : String
-  browser_nonce : String
   expires_at : Int64
   next : String?
   bound_user_id : String?
@@ -190,7 +189,7 @@ pub(open) trait CredentialStore {
 
 pub(open) trait MagicLinkStore {
   async fn save(Self, MagicLinkChallenge) -> Unit
-  async fn consume(Self, String, String, Int64) -> MagicLinkChallenge?
+  async fn consume(Self, String, Int64) -> MagicLinkChallenge?
 }
 
 pub(open) trait PasskeyChallengeStore {
