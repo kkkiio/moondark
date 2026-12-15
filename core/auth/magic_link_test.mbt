@@ -15,11 +15,9 @@ impl @auth.MagicLinkStore for TestMagicLinkStore with fn save(self, challenge) {
 impl @auth.MagicLinkStore for TestMagicLinkStore with fn consume(
   self,
   token_hash,
-  browser_nonce,
   now_ms,
 ) {
   guard self.challenges.get(token_hash) is Some(challenge) &&
-    challenge.browser_nonce == browser_nonce &&
     challenge.expires_at > now_ms else {
     return None
   }
@@ -55,7 +53,7 @@ let magic_link_user_key : @moonback.TypedKey[MagicLinkUser?] = @moonback.TypedKe
 )
 
 ///|
-async test "magic link signup, browser binding, replay, and revoked credentials" {
+async test "magic link signup, cross-browser redemption, replay, and revoked credentials" {
   let tokens : TestMagicLinkStore = { challenges: Map([]), }
   let credentials = @auth.MemoryCredentialStore()
   let auth = @auth.Auth(credentials)
@@ -75,7 +73,7 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
     },
     allow_request=(_, _) => true,
     create_user=address => {
-      assert_true(users.is_empty())
+      guard !users.contains(address) else { return None }
       let user : MagicLinkUser = { id: address, active: true, }
       users[user.id] = user
       Some(user)
@@ -107,10 +105,8 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
       headers={ "content-type": "application/x-www-form-urlencoded" },
     )
     assert_eq(issued.code, 202)
+    assert_true(issued.cookies.is_empty())
     assert_true(users.is_empty())
-    guard issued.cookies is [anonymous_cookie] else {
-      fail("expected browser binding")
-    }
     guard mail[0].split("?token=").collect() is [page, token] else {
       fail("expected token")
     }
@@ -120,20 +116,34 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
     let body = "token=\{token}"
     let (scan, _) = @http.get("\{confirm}?token=\{token}")
     assert_true(scan.code == 404 || scan.code == 405)
-    let (wrong_browser, _) = @http.post(confirm, body)
-    assert_eq(wrong_browser.code, 401)
-    let browser = "sessionid=\{anonymous_cookie.value}"
     let (cross_site, _) = @http.post(confirm, body, headers={
-      "cookie": browser,
       "sec-fetch-site": "cross-site",
     })
     assert_eq(cross_site.code, 403)
-    let first = group.spawn(() => {
-      @http.post(confirm, body, headers={ "cookie": browser })
-    })
-    let second = group.spawn(() => {
-      @http.post(confirm, body, headers={ "cookie": browser })
-    })
+    let (login, _) = @http.post(confirm, body)
+    assert_eq(login.code, 303)
+    assert_eq(login.headers.get("location"), Some("/me"))
+    guard login.cookies is [signed_in] else { fail("expected login cookie") }
+    let browser = "sessionid=\{signed_in.value}"
+    let (_, me) = @http.get("\{base}/me", headers={ "cookie": browser })
+    assert_eq(me.text(), "Alice@example.test")
+    guard credentials.find_credential(Email, "", "Alice@example.test")
+      is Some(binding) else {
+      fail("expected email credential")
+    }
+    assert_true(binding.last_used_at > 0)
+    let (replay, _) = @http.post(confirm, body)
+    assert_eq(replay.code, 401)
+    let (concurrent_issued, _) = @http.post(
+      start,
+      "email=Alice%40example.test&next=%2Fme",
+      headers={ "content-type": "application/x-www-form-urlencoded" },
+    )
+    assert_eq(concurrent_issued.code, 202)
+    let concurrent = mail[1].split("?token=").collect()[1]
+    let concurrent_body = "token=\{concurrent}"
+    let first = group.spawn(() => @http.post(confirm, concurrent_body))
+    let second = group.spawn(() => @http.post(confirm, concurrent_body))
     let (first, _) = first.wait()
     let (second, _) = second.wait()
     let (login, rejected) = if first.code == 303 {
@@ -143,25 +153,12 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
     }
     assert_eq(login.code, 303)
     assert_eq(rejected.code, 401)
-    assert_eq(login.headers.get("location"), Some("/me"))
-    guard login.cookies is [signed_in] else { fail("expected login cookie") }
-    assert_true(signed_in.value != anonymous_cookie.value)
-    let browser = "sessionid=\{signed_in.value}"
-    let (_, me) = @http.get("\{base}/me", headers={ "cookie": browser })
-    assert_eq(me.text(), "Alice@example.test")
-    guard credentials.find_credential(Email, "", "Alice@example.test")
-      is Some(binding) else {
-      fail("expected email credential")
-    }
-    assert_true(binding.last_used_at > 0)
-    let (replay, _) = @http.post(confirm, body, headers={ "cookie": browser })
-    assert_eq(replay.code, 401)
-    let (resend, _) = @http.post(start, "email=Alice%40example.test", headers={
+    assert_true(credentials.remove_credential(Email, "", "Alice@example.test"))
+    let (revoked_issued, _) = @http.post(start, "email=Alice%40example.test", headers={
       "cookie": browser,
     })
-    assert_eq(resend.code, 202)
-    assert_true(credentials.remove_credential(Email, "", "Alice@example.test"))
-    let revoked = mail[1].split("?token=").collect()[1]
+    assert_eq(revoked_issued.code, 202)
+    let revoked = mail[2].split("?token=").collect()[1]
     let (denied, _) = @http.post(confirm, "token=\{revoked}", headers={
       "cookie": browser,
     })
@@ -174,7 +171,7 @@ async test "magic link signup, browser binding, replay, and revoked credentials"
       fail("expected one pending challenge")
     }
     tokens.challenges[expiring.token_hash] = { ..expiring, expires_at: 0, }
-    let expired = mail[2].split("?token=").collect()[1]
+    let expired = mail[3].split("?token=").collect()[1]
     let (expired_response, _) = @http.post(confirm, "token=\{expired}", headers={
       "cookie": browser,
     })
@@ -224,10 +221,7 @@ async test "magic link login-only routes hide unknown addresses and accept JSON"
       headers~,
     )
     assert_eq(unknown.code, 202)
-    guard unknown.cookies is [unknown_cookie] else {
-      fail("expected the same session cookie behavior for an unknown address")
-    }
-    assert_eq(unknown_cookie.name, "sessionid")
+    assert_true(unknown.cookies.is_empty())
     assert_true(mail.is_empty())
     let (blocked, _) = @http.post(
       "\{base}/login",
@@ -241,7 +235,7 @@ async test "magic link login-only routes hide unknown addresses and accept JSON"
       headers~,
     )
     assert_eq(issued.code, 202)
-    guard issued.cookies is [cookie] else { fail("expected session cookie") }
+    assert_true(issued.cookies.is_empty())
     guard mail[0].split("?token=").collect() is [page, token] else {
       fail("expected token")
     }
@@ -249,10 +243,7 @@ async test "magic link login-only routes hide unknown addresses and accept JSON"
     let (confirmed, body) = @http.post(
       "\{base}/confirm",
       Json::object({ "token": token.to_owned() }).stringify(),
-      headers={
-        "content-type": "application/json",
-        "cookie": "sessionid=\{cookie.value}",
-      },
+      headers~,
     )
     assert_eq(confirmed.code, 200)
     assert_eq(body.json(), Json::object({ "id": "alice" }))
