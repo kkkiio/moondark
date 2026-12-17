@@ -36,7 +36,3 @@ async test {
   })
 }
 ```
-
-## Upgrading an existing queue
-
-Stop producers and workers before applying [upgrade.sql](./upgrade.sql) once to the previous schema. Existing tasks move to the `default` queue. Interrupted tasks without a lease become eligible for recovery. Adapt the table and index names if you use a custom table.
