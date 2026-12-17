@@ -362,3 +362,33 @@ async test "server rejections cross the boundary with a result-code name" {
     }
   })
 }
+
+///|
+async test "connection opening failures surface as server errors" {
+  @async.with_task_group(group => {
+    let (db, executor) = @database.open_db(
+      "/nonexistent-moondark-dir/server.db",
+      max_open=1,
+    )
+    group.spawn_bg(no_wait=true, () => executor.run())
+    db.ready()
+    defer db.close()
+    try {
+      ignore(db.execute("SELECT 1"))
+      fail("expected an opening failure")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("CantOpen"))
+        assert_true(message.contains("unable to open database file"))
+        let e : Error = @moondark_database.DatabaseError::Server(
+          message~,
+          code~,
+        )
+        assert_true("\{e}".contains("CantOpen"))
+      }
+      error => fail("expected DatabaseError::Server, got \{error}")
+    }
+    assert_eq(db.stats().open, 0)
+    assert_eq(db.stats().in_use, 0)
+  })
+}

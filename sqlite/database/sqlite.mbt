@@ -90,13 +90,19 @@ async fn[T] op(f : async () -> T) -> T {
 /// SQLite connections are self-sufficient: `connect` pairs the fresh
 /// `sqlite3.Connection` with a `@driver.NoopExecutor`.
 pub impl @driver.Connector for Connector with fn connect(self) {
-  let inner = @sqlite3.Connection::open_async(self.dsn)
-  errdefer inner.close()
-  for sql in ["PRAGMA busy_timeout = 5000", "PRAGMA foreign_keys = ON"] {
-    let stmt = inner.prepare_async(sql)
-    defer stmt.finalize()
-    ignore(stmt.step_async())
-  }
+  // Opening failures — an unreadable path, a read-only filesystem — are
+  // the database refusing the operation, so they cross the boundary as
+  // server errors too; cleanup is preserved through the errdefer.
+  let inner = op(() => {
+    let inner = @sqlite3.Connection::open_async(self.dsn)
+    errdefer inner.close()
+    for sql in ["PRAGMA busy_timeout = 5000", "PRAGMA foreign_keys = ON"] {
+      let stmt = inner.prepare_async(sql)
+      defer stmt.finalize()
+      ignore(stmt.step_async())
+    }
+    inner
+  })
   ((Conn::{ inner, } : &@driver.Conn), @driver.NoopExecutor::{ })
 }
 

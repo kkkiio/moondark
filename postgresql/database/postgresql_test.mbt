@@ -91,9 +91,11 @@ async test "connection setup errors preserve PostgreSQL SQLSTATE" {
       db.ready()
       defer db.close()
       try db.ping() catch {
-        @client.ClientError::Database(error) =>
-          assert_eq(error.code, Some(code))
-        error => fail("expected PostgreSQL error, got \{error}")
+        @moondark_database.DatabaseError::Server(message~, code=Some(sqlstate)) => {
+          assert_eq(sqlstate, code)
+          assert_true(!message.is_empty())
+        }
+        error => fail("expected DatabaseError::Server, got \{error}")
       } noraise {
         _ => fail("expected connection setup failure")
       }
