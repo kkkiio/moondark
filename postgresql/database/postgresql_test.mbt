@@ -91,9 +91,11 @@ async test "connection setup errors preserve PostgreSQL SQLSTATE" {
       db.ready()
       defer db.close()
       try db.ping() catch {
-        @client.ClientError::Database(error) =>
-          assert_eq(error.code, Some(code))
-        error => fail("expected PostgreSQL error, got \{error}")
+        @moondark_database.DatabaseError::Server(message~, code=Some(sqlstate)) => {
+          assert_eq(sqlstate, code)
+          assert_true(!message.is_empty())
+        }
+        error => fail("expected DatabaseError::Server, got \{error}")
       } noraise {
         _ => fail("expected connection setup failure")
       }
@@ -270,5 +272,36 @@ async test "finished PostgreSQL streams release their operation permit" {
       error => raise error
     }
     assert_eq(db.stats().in_use, 0)
+  })
+}
+
+///|
+async test "server rejections cross the boundary with SQLSTATE and a readable message" {
+  run_db(db => {
+    try {
+      ignore(db.execute("SELEC bogus"))
+      fail("expected a syntax error")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("42601"))
+        assert_true(message.contains("syntax error"))
+        let e : Error = @moondark_database.DatabaseError::Server(
+          message~,
+          code~,
+        )
+        assert_eq("\{e}", "[42601] \{message}")
+      }
+      e => fail("expected DatabaseError::Server, got \{e}")
+    }
+    try {
+      ignore(db.query_one("SELECT 1 / 0"))
+      fail("expected a division by zero")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("22012"))
+        assert_true(message.contains("division by zero"))
+      }
+      e => fail("expected DatabaseError::Server, got \{e}")
+    }
   })
 }

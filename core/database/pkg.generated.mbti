@@ -20,8 +20,12 @@ pub(all) suberror DatabaseError {
   RowCount(String)
   ColumnNotFound(String)
   Decode(expected~ : String, actual~ : @driver.Value)
+  Server(message~ : String, code~ : String?)
 }
+pub fn DatabaseError::output(Self, &Logger) -> Unit
 pub fn DatabaseError::to_repr(Self) -> @debug.Repr
+pub fn DatabaseError::to_string(Self) -> String
+pub impl Show for DatabaseError
 
 // Types and methods
 type Conn

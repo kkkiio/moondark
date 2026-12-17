@@ -129,11 +129,25 @@ struct Conn {
 /// executed the operation, so retrying could duplicate it. Such a
 /// connection is returned to the pool as healthy and discarded by
 /// `is_valid` on the next checkout.
+
+///|
+/// Translate a structured server rejection to the backend-neutral error
+/// carrying its primary message and SQLSTATE.
+fn server_error(err : @client.DatabaseError) -> Error {
+  @moondark_database.DatabaseError::Server(message=err.message, code=err.code)
+}
+
+///|
 async fn[T] Conn::op(_self : Conn, f : async () -> T) -> T {
   f() catch {
     // The client's operation gate rejects work on a closed connection
     // before it reaches the wire, so it was never sent to the server.
     @client.ClientError::Closed(_) as e => raise @driver.BadConn(e)
+    // Structured server rejections cross the boundary with their primary
+    // message and SQLSTATE so callers can read and classify them; the
+    // server may already have executed the operation, so it stays
+    // non-retryable like every other error here.
+    @client.ClientError::Database(err) => raise server_error(err)
     e => raise e
   }
 }
@@ -165,8 +179,14 @@ pub impl @driver.Conn for Conn with fn begin(self) {
 ///|
 /// Wait until TCP, TLS, authentication and the first `ReadyForQuery`
 /// have completed; the pool calls this after spawning the executor.
+/// Startup rejections — bad credentials, unknown database — surface as
+/// `DatabaseError::Server` with their SQLSTATE; every other error keeps
+/// its raw classification so connection-death handling is unchanged.
 pub impl @driver.Conn for Conn with fn ready(self) {
-  self.inner.ready()
+  self.inner.ready() catch {
+    @client.ClientError::Database(err) => raise server_error(err)
+    e => raise e
+  }
 }
 
 ///|

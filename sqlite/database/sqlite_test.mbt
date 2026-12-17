@@ -319,3 +319,76 @@ async test "SQLite cached result metadata follows schema changes" {
     assert_eq(saved[0].columns().to_owned(), ["id"])
   })
 }
+
+///|
+async test "server rejections cross the boundary with a result-code name" {
+  @async.with_task_group(group => {
+    let dir = @fs.tmpdir(prefix="moondark-sqlite-server-error")
+    let (db, executor) = @database.open_db("\{dir}/server.db")
+    group.spawn_bg(no_wait=true, () => executor.run())
+    db.ready()
+    defer db.close()
+    ignore(db.execute("CREATE TABLE u(name TEXT UNIQUE)"))
+    ignore(db.execute("INSERT INTO u(name) VALUES ('a')"))
+    try {
+      ignore(db.execute("INSERT INTO u(name) VALUES ('a')"))
+      fail("expected a constraint rejection")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("ConstraintUnique"))
+        assert_true(message.contains("UNIQUE constraint failed: u.name"))
+        let e : Error = @moondark_database.DatabaseError::Server(
+          message~,
+          code~,
+        )
+        assert_eq("\{e}", "[ConstraintUnique] \{message}")
+      }
+      e => fail("expected DatabaseError::Server, got \{e}")
+    }
+    try {
+      ignore(db.execute("SELEC bogus"))
+      fail("expected a syntax error")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("Error"))
+        assert_true(message.contains("near"))
+        let e : Error = @moondark_database.DatabaseError::Server(
+          message~,
+          code~,
+        )
+        assert_eq("\{e}", "[Error] \{message}")
+      }
+      e => fail("expected DatabaseError::Server, got \{e}")
+    }
+  })
+}
+
+///|
+async test "connection opening failures surface as server errors" {
+  @async.with_task_group(group => {
+    let (db, executor) = @database.open_db(
+      "/nonexistent-moondark-dir/server.db",
+      max_open=1,
+    )
+    group.spawn_bg(no_wait=true, () => executor.run())
+    db.ready()
+    defer db.close()
+    try {
+      ignore(db.execute("SELECT 1"))
+      fail("expected an opening failure")
+    } catch {
+      @moondark_database.DatabaseError::Server(message~, code~) => {
+        assert_eq(code, Some("CantOpen"))
+        assert_true(message.contains("unable to open database file"))
+        let e : Error = @moondark_database.DatabaseError::Server(
+          message~,
+          code~,
+        )
+        assert_true("\{e}".contains("CantOpen"))
+      }
+      error => fail("expected DatabaseError::Server, got \{error}")
+    }
+    assert_eq(db.stats().open, 0)
+    assert_eq(db.stats().in_use, 0)
+  })
+}
