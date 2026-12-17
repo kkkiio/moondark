@@ -1,58 +1,50 @@
 ///|
-/// `@moondark_tasks.DBTaskBackend` and `@moondark_tasks.TaskStore`
-/// backed by a PostgreSQL table, written in PostgreSQL's native SQL
-/// (`$N` placeholders).
-///
-/// Enqueues are plain `INSERT`s into the caller's transaction — the
-/// task row commits atomically with the transaction's other writes,
-/// a transactional outbox. Claiming is a single `UPDATE` whose
-/// `FOR UPDATE SKIP LOCKED` subquery locks one runnable row per
-/// statement: concurrent workers skip each other's rows instead of
-/// blocking.
+/// Transactional task queue backed by PostgreSQL.
 pub struct PostgresTaskBackend {
   db : @moondark_database.DB
   table : String
-  now : () -> Int64
 }
 
 ///|
-/// `table` is the name of the task-result table, see `schema.sql` for
-/// its schema (including the claim index). It is interpolated into SQL
-/// statements verbatim, so it must be a trusted identifier. `now`
-/// defaults to wall-clock epoch ms; inject it in tests for
-/// deterministic timestamps.
+/// Open an existing queue table created with `schema.sql`. Use a trusted SQL identifier for `table`.
 pub fn PostgresTaskBackend::new(
   db : @moondark_database.DB,
   table~ : String = "task_results",
-  now~ : () -> Int64 = () => @env.now().reinterpret_as_int64(),
 ) -> PostgresTaskBackend {
-  PostgresTaskBackend::{ db, table, now, }
+  { db, table, }
 }
 
 ///|
-/// Store `task` as a `ready` row inside the caller's transaction — a
-/// single `INSERT` that commits atomically with the transaction's
-/// other writes, so a worker can only ever see both or neither.
-/// Returns the new task id.
+const NOW_MS : String = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
+
+///|
+const CLOCK_MS : String = "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint"
+
+///|
 pub impl @moondark_tasks.DBTaskBackend for PostgresTaskBackend with fn enqueue(
   self,
   tx,
   task,
   args,
 ) {
-  let id = task_id()
+  let id = result_id()
+  let sql =
+    $|INSERT INTO \{self.table} (id, task_name, queue_name, args, run_after, enqueued_at, max_attempts)
+    $|VALUES ($1, $2, $3, $4, COALESCE($5, \{NOW_MS}), \{NOW_MS}, $6)
   ignore(
-    tx.execute(
-      self.insert_sql(),
-      params=insert_params(id, task, args, (self.now)()),
-    ),
+    tx.execute(sql, params=[
+      id,
+      task.name,
+      task.queue_name,
+      args,
+      task.run_after,
+      task.max_attempts,
+    ]),
   )
   id
 }
 
 ///|
-/// Fetch a stored result by task name and id; `None` when no row
-/// exists.
 pub impl @moondark_tasks.DBTaskBackend for PostgresTaskBackend with fn get_result(
   self,
   task_name,
@@ -76,52 +68,45 @@ pub extend PostgresTaskBackend with @moondark_tasks.DBTaskBackend::{
 ///|
 pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn claim(
   self,
+  queue_name~,
   worker_id~,
-  now~,
-  lease_expires_at~,
+  lease_duration~,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET
-    #|  status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'running' END,
-    #|  finished_at = CASE WHEN attempts >= max_attempts THEN $1 END,
-    #|  started_at = CASE WHEN attempts >= max_attempts THEN started_at ELSE $1 END,
-    #|  lease_expires_at = CASE WHEN attempts < max_attempts THEN $3 END,
-    #|  worker_ids = CASE WHEN attempts >= max_attempts THEN worker_ids ELSE worker_ids || jsonb_build_array($2::text) END,
-    #|  errors = CASE WHEN status = 'running' THEN errors || '[{"exception":"task lease expired","traceback":""}]'::jsonb ELSE errors END,
-    #|  attempts = CASE WHEN attempts >= max_attempts THEN attempts ELSE attempts + 1 END
-    $|WHERE id = (SELECT id FROM \{self.table}
-    #|  WHERE (status = 'ready' AND (run_after IS NULL OR run_after <= $1))
-    #|     OR (status = 'running' AND $3::bigint IS NOT NULL AND lease_expires_at <= $1)
-    #|  ORDER BY enqueued_at FOR UPDATE SKIP LOCKED LIMIT 1)
-    #|RETURNING *
-  while self.db.query_opt(sql, params=[now, worker_id, lease_expires_at])
-        is Some(row) {
-    let result = result_from_row(row)
-    if result.status is Running {
-      return Some(result)
-    }
+    #|WITH candidate AS (
+    $|  SELECT id FROM \{self.table}
+    $|  WHERE queue_name = $1 AND status = 'ready' AND run_after <= \{NOW_MS}
+    #|  ORDER BY run_after, enqueued_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+    #|)
+    $|UPDATE \{self.table} AS t
+    #|SET status = 'running', attempts = t.attempts + 1,
+    $|    started_at = \{NOW_MS}, lease_expires_at = \{NOW_MS} + $3,
+    #|    worker_ids = t.worker_ids || jsonb_build_array($2::text)
+    #|FROM candidate WHERE t.id = candidate.id
+    #|RETURNING t.*
+  guard self.db.query_opt(sql, params=[queue_name, worker_id, lease_duration])
+    is Some(row) else {
+    return None
   }
-  None
+  Some(result_from_row(row))
 }
 
 ///|
 pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn renew(
   self,
-  attempt,
-  now~,
-  lease_expires_at~,
+  id~,
+  attempt~,
+  lease_duration~,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET lease_expires_at = $1
-    #|WHERE id = $2 AND status = 'running' AND attempts = $3 AND worker_ids = $4
-    #|  AND lease_expires_at > $5 AND lease_expires_at < $1
-  self.db.execute(sql, params=[
-    lease_expires_at,
-    attempt.id,
-    attempt.attempts,
-    Json(attempt.worker_ids),
-    now,
-  ]).rows_affected ==
+    #|WITH locked AS (
+    $|  SELECT id, lease_expires_at AS deadline FROM \{self.table}
+    #|  WHERE id = $1 AND attempts = $2 AND status = 'running' FOR UPDATE
+    #|)
+    $|UPDATE \{self.table} AS t
+    $|SET lease_expires_at = GREATEST(lease_expires_at, \{CLOCK_MS} + $3)
+    $|FROM locked WHERE t.id = locked.id AND locked.deadline > \{CLOCK_MS}
+  self.db.execute(sql, params=[id, attempt, lease_duration]).rows_affected ==
   Some(1)
 }
 
@@ -129,26 +114,59 @@ pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn renew(
 pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn save(
   self,
   result,
-  now~,
+  retry_delay?,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET status = $1, run_after = $2, started_at = $3,
-    #|  finished_at = $4, return_value = $5, errors = $6, lease_expires_at = NULL
-    #|WHERE id = $7 AND status = 'running' AND attempts = $8 AND worker_ids = $9
-    #|  AND (lease_expires_at IS NULL OR lease_expires_at > $10)
+    #|WITH locked AS (
+    $|  SELECT id, lease_expires_at AS deadline FROM \{self.table}
+    #|  WHERE id = $1 AND attempts = $2 AND status = 'running' FOR UPDATE
+    #|)
+    $|UPDATE \{self.table} AS t
+    #|SET status = $3, lease_expires_at = NULL, return_value = $4, errors = $5,
+    $|    run_after = CASE WHEN $3 = 'ready' THEN \{CLOCK_MS} + $6 ELSE run_after END,
+    #|    started_at = CASE WHEN $3 <> 'ready' THEN started_at END,
+    $|    finished_at = CASE WHEN $3 <> 'ready' THEN \{CLOCK_MS} END
+    $|FROM locked WHERE t.id = locked.id AND locked.deadline > \{CLOCK_MS}
+  if result.status is Running {
+    return false
+  }
   self.db.execute(sql, params=[
-    status_text(result.status),
-    result.run_after,
-    result.started_at,
-    result.finished_at,
-    result.return_value,
-    Json(result.errors),
     result.id,
     result.attempts,
-    Json(result.worker_ids),
-    now,
+    status_text(result.status),
+    result.return_value,
+    Json(result.errors),
+    retry_delay.unwrap_or(0),
   ]).rows_affected ==
   Some(1)
+}
+
+///|
+pub impl @moondark_tasks.TaskStore for PostgresTaskBackend with fn recover(
+  self,
+  queue_name~,
+  limit~,
+) {
+  let sql =
+    #|WITH expired AS (
+    $|  SELECT id FROM \{self.table}
+    $|  WHERE queue_name = $1 AND status = 'running' AND lease_expires_at <= \{NOW_MS}
+    #|  ORDER BY lease_expires_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
+    #|)
+    $|UPDATE \{self.table} AS t
+    #|SET status = CASE WHEN attempts < max_attempts THEN 'ready' ELSE 'failed' END,
+    $|    run_after = CASE WHEN attempts < max_attempts THEN \{NOW_MS} ELSE run_after END,
+    #|    started_at = CASE WHEN attempts >= max_attempts THEN started_at END,
+    $|    finished_at = CASE WHEN attempts >= max_attempts THEN \{NOW_MS} END,
+    #|    lease_expires_at = NULL,
+    #|    errors = errors || '[{"exception":"task lease expired","traceback":""}]'::jsonb
+    #|FROM expired WHERE t.id = expired.id
+  if limit <= 0 {
+    return 0
+  }
+  let count = self.db.execute(sql, params=[queue_name, limit]).rows_affected
+  guard count is Some(n) else { fail("tasks: missing recovery count") }
+  n.to_int()
 }
 
 ///|
@@ -156,57 +174,10 @@ pub extend PostgresTaskBackend with @moondark_tasks.TaskStore::{
   claim,
   renew,
   save,
+  recover,
 }
 
 ///|
-/// A random task id (UUIDv4).
-fn task_id() -> String {
-  // rand(16) always yields exactly 16 bytes, so from_bytes cannot fail
-  try
-    @uuid.from_bytes(@env.rand(16).unwrap()).as_version(V4).to_string()
-  catch {
-    _ => abort("tasks: uuid encoding failed")
-  } noraise {
-    s => s
-  }
-}
-
-///|
-/// The `INSERT` used by `enqueue`, covering every `TaskResult` field.
-/// `JSONB` columns take JSON text, which PostgreSQL parses itself.
-fn PostgresTaskBackend::insert_sql(self : Self) -> String {
-  "INSERT INTO \{self.table} (id, task_name, status, args, run_after, enqueued_at, started_at, finished_at, attempts, max_attempts, return_value, errors, worker_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"
-}
-
-///|
-/// The `INSERT` parameters of a fresh `ready` row, in `insert_sql`
-/// column order.
-fn insert_params(
-  id : String,
-  task : @moondark_tasks.TaskArgs,
-  args : Json,
-  enqueued_at : Int64,
-) -> Array[&@moondark_database.ToSql] {
-  [
-    id,
-    task.name,
-    "ready",
-    args,
-    task.run_after,
-    enqueued_at,
-    (None : Int64?),
-    (None : Int64?),
-    0,
-    task.max_attempts,
-    (None : Int64?),
-    "[]",
-    "[]",
-  ]
-}
-
-///|
-/// Rebuild a `TaskResult` from a `SELECT *`/`RETURNING *` row.
-/// JSON columns decode through `FromSql`.
 fn result_from_row(
   row : @moondark_database.Row,
 ) -> @moondark_tasks.TaskResult raise {
@@ -214,7 +185,7 @@ fn result_from_row(
   let task_name : String = row.get_name("task_name")
   let status : String = row.get_name("status")
   let args : Json = row.get_name("args")
-  let run_after = (row.get_name("run_after") : Int64?)
+  let run_after = (row.get_name("run_after") : Int64)
   let enqueued_at : Int64 = row.get_name("enqueued_at")
   let started_at = (row.get_name("started_at") : Int64?)
   let finished_at = (row.get_name("finished_at") : Int64?)
@@ -225,6 +196,7 @@ fn result_from_row(
   let worker_ids : Json = row.get_name("worker_ids")
   @moondark_tasks.TaskResult::{
     id,
+    queue_name: row.get_name("queue_name"),
     task_name,
     status: match status {
       "ready" => Ready
@@ -255,5 +227,17 @@ fn status_text(status : @moondark_tasks.TaskResultStatus) -> String {
     Running => "running"
     Successful => "successful"
     Failed => "failed"
+  }
+}
+
+///|
+fn result_id() -> String {
+  // rand(16) always yields exactly 16 bytes, so from_bytes cannot fail
+  try
+    @uuid.from_bytes(@env.rand(16).unwrap()).as_version(V4).to_string()
+  catch {
+    _ => abort("tasks: uuid encoding failed")
+  } noraise {
+    s => s
   }
 }

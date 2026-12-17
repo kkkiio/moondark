@@ -12,12 +12,13 @@ import {
 
 // Types and methods
 type SqliteTaskBackend
-pub async fn SqliteTaskBackend::claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> @KKKIIO/moondark/tasks.TaskResult?
+pub async fn SqliteTaskBackend::claim(Self, queue_name~ : String, worker_id~ : String, lease_duration~ : Int64) -> @KKKIIO/moondark/tasks.TaskResult?
 pub async fn SqliteTaskBackend::enqueue(Self, @database.Transaction, @KKKIIO/moondark/tasks.TaskArgs, @json.Json) -> String
 pub async fn SqliteTaskBackend::get_result(Self, String, String) -> @KKKIIO/moondark/tasks.TaskResult?
-pub fn SqliteTaskBackend::new(@database.DB, table? : String, now? : () -> Int64) -> Self
-pub async fn SqliteTaskBackend::renew(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
-pub async fn SqliteTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult, now~ : Int64) -> Bool
+pub fn SqliteTaskBackend::new(@database.DB, table? : String) -> Self
+pub async fn SqliteTaskBackend::recover(Self, queue_name~ : String, limit~ : Int32) -> Int32
+pub async fn SqliteTaskBackend::renew(Self, id~ : String, attempt~ : Int32, lease_duration~ : Int64) -> Bool
+pub async fn SqliteTaskBackend::save(Self, @KKKIIO/moondark/tasks.TaskResult, retry_delay? : Int64) -> Bool
 pub impl @KKKIIO/moondark/tasks.DBTaskBackend for SqliteTaskBackend
 pub impl @KKKIIO/moondark/tasks.TaskStore for SqliteTaskBackend
 

@@ -1,39 +1,23 @@
 ///|
-/// `@moondark_tasks.DBTaskBackend` and `@moondark_tasks.TaskStore`
-/// backed by a SQLite table — one row per `TaskResult`, written in
-/// SQLite's native SQL (`?` placeholders).
-///
-/// `args`, `return_value`, `errors` and `worker_ids` are stored as
-/// JSON text. `claim` is a single `UPDATE ... WHERE id = (SELECT ...
-/// LIMIT 1) RETURNING ...`: SQLite serializes writers, so the
-/// row-picking subselect and the update cannot race — there is no
-/// `FOR UPDATE` and none is needed.
+/// Transactional task queue backed by SQLite.
 struct SqliteTaskBackend {
   db : @moondark_database.DB
   table : String
-  now : () -> Int64
 }
 
 ///|
-/// `table` is the name of the task-results table, see `schema.sql` for
-/// its schema (including the claim index and the recommended
-/// `busy_timeout` pragma). It is interpolated into SQL statements
-/// verbatim, so it must be a trusted identifier. `now` supplies the
-/// unix-ms timestamp stamped into `enqueued_at`; inject it in tests
-/// for a deterministic clock.
+/// Open an existing queue table created with `schema.sql`. Use a trusted SQL identifier for `table`.
 pub fn SqliteTaskBackend::new(
   db : @moondark_database.DB,
   table~ : String = "task_results",
-  now~ : () -> Int64 = () => @env.now().reinterpret_as_int64(),
 ) -> SqliteTaskBackend {
-  SqliteTaskBackend::{ db, table, now, }
+  { db, table, }
 }
 
 ///|
-/// Store `task` as a `Ready` row inside the caller's transaction — a
-/// single `INSERT` that commits atomically with the transaction's
-/// other writes, so a worker can only ever see both or neither.
-/// Returns the new task id.
+const NOW_MS : String = "CAST(unixepoch('subsec') * 1000 AS INTEGER)"
+
+///|
 pub impl @moondark_tasks.DBTaskBackend for SqliteTaskBackend with fn enqueue(
   self,
   tx,
@@ -41,17 +25,23 @@ pub impl @moondark_tasks.DBTaskBackend for SqliteTaskBackend with fn enqueue(
   args,
 ) {
   let id = result_id()
+  let sql =
+    $|INSERT INTO \{self.table} (id, task_name, queue_name, args, run_after, enqueued_at, max_attempts)
+    $|VALUES (?1, ?2, ?3, ?4, COALESCE(?5, \{NOW_MS}), \{NOW_MS}, ?6)
   ignore(
-    tx.execute(
-      self.insert_sql(),
-      params=insert_params(id, task, args, (self.now)()),
-    ),
+    tx.execute(sql, params=[
+      id,
+      task.name,
+      task.queue_name,
+      args,
+      task.run_after,
+      task.max_attempts,
+    ]),
   )
   id
 }
 
 ///|
-/// Fetch a result row by task name and id.
 pub impl @moondark_tasks.DBTaskBackend for SqliteTaskBackend with fn get_result(
   self,
   task_name,
@@ -75,52 +65,41 @@ pub extend SqliteTaskBackend with @moondark_tasks.DBTaskBackend::{
 ///|
 pub impl @moondark_tasks.TaskStore for SqliteTaskBackend with fn claim(
   self,
+  queue_name~,
   worker_id~,
-  now~,
-  lease_expires_at~,
+  lease_duration~,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET
-    #|  status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'running' END,
-    #|  finished_at = CASE WHEN attempts >= max_attempts THEN ?1 END,
-    #|  started_at = CASE WHEN attempts >= max_attempts THEN started_at ELSE ?1 END,
-    #|  lease_expires_at = CASE WHEN attempts < max_attempts THEN ?3 END,
-    #|  worker_ids = CASE WHEN attempts >= max_attempts THEN worker_ids ELSE json_insert(worker_ids, '$[#]', ?2) END,
-    #|  errors = CASE WHEN status = 'running' THEN json_insert(errors, '$[#]', json_object('exception','task lease expired','traceback','')) ELSE errors END,
-    #|  attempts = CASE WHEN attempts >= max_attempts THEN attempts ELSE attempts + 1 END
-    $|WHERE id = (SELECT id FROM \{self.table}
-    #|  WHERE (status = 'ready' AND (run_after IS NULL OR run_after <= ?1))
-    #|     OR (status = 'running' AND ?3 IS NOT NULL AND lease_expires_at <= ?1)
-    #|  ORDER BY enqueued_at LIMIT 1)
+    $|UPDATE \{self.table}
+    #|SET status = 'running', attempts = attempts + 1,
+    $|    started_at = \{NOW_MS}, lease_expires_at = \{NOW_MS} + ?3,
+    #|    worker_ids = json_insert(worker_ids, '$[#]', ?2)
+    #|WHERE id = (
+    $|  SELECT id FROM \{self.table}
+    $|  WHERE queue_name = ?1 AND status = 'ready' AND run_after <= \{NOW_MS}
+    #|  ORDER BY run_after, enqueued_at, id LIMIT 1
+    #|)
     #|RETURNING *
-  while self.db.query_opt(sql, params=[now, worker_id, lease_expires_at])
-        is Some(row) {
-    let result = result_of_row(row)
-    if result.status is Running {
-      return Some(result)
-    }
+  guard self.db.query_opt(sql, params=[queue_name, worker_id, lease_duration])
+    is Some(row) else {
+    return None
   }
-  None
+  Some(result_of_row(row))
 }
 
 ///|
 pub impl @moondark_tasks.TaskStore for SqliteTaskBackend with fn renew(
   self,
-  attempt,
-  now~,
-  lease_expires_at~,
+  id~,
+  attempt~,
+  lease_duration~,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET lease_expires_at = ?1
-    #|WHERE id = ?2 AND status = 'running' AND attempts = ?3 AND worker_ids = ?4
-    #|  AND lease_expires_at > ?5 AND lease_expires_at < ?1
-  self.db.execute(sql, params=[
-    lease_expires_at,
-    attempt.id,
-    attempt.attempts,
-    Json(attempt.worker_ids),
-    now,
-  ]).rows_affected ==
+    $|UPDATE \{self.table}
+    $|SET lease_expires_at = max(lease_expires_at, \{NOW_MS} + ?3)
+    #|WHERE id = ?1 AND attempts = ?2 AND status = 'running'
+    $|  AND lease_expires_at > \{NOW_MS}
+  self.db.execute(sql, params=[id, attempt, lease_duration]).rows_affected ==
   Some(1)
 }
 
@@ -128,26 +107,55 @@ pub impl @moondark_tasks.TaskStore for SqliteTaskBackend with fn renew(
 pub impl @moondark_tasks.TaskStore for SqliteTaskBackend with fn save(
   self,
   result,
-  now~,
+  retry_delay?,
 ) {
   let sql =
-    $|UPDATE \{self.table} SET status = ?1, run_after = ?2, started_at = ?3,
-    #|  finished_at = ?4, return_value = ?5, errors = ?6, lease_expires_at = NULL
-    #|WHERE id = ?7 AND status = 'running' AND attempts = ?8 AND worker_ids = ?9
-    #|  AND (lease_expires_at IS NULL OR lease_expires_at > ?10)
+    $|UPDATE \{self.table}
+    #|SET status = ?3, lease_expires_at = NULL, return_value = ?4, errors = ?5,
+    $|    run_after = CASE WHEN ?3 = 'ready' THEN \{NOW_MS} + ?6 ELSE run_after END,
+    #|    started_at = CASE WHEN ?3 <> 'ready' THEN started_at END,
+    $|    finished_at = CASE WHEN ?3 <> 'ready' THEN \{NOW_MS} END
+    #|WHERE id = ?1 AND attempts = ?2 AND status = 'running'
+    $|  AND lease_expires_at > \{NOW_MS}
+  if result.status is Running {
+    return false
+  }
   self.db.execute(sql, params=[
-    status_text(result.status),
-    result.run_after,
-    result.started_at,
-    result.finished_at,
-    result.return_value,
-    Json(result.errors),
     result.id,
     result.attempts,
-    Json(result.worker_ids),
-    now,
+    status_text(result.status),
+    result.return_value,
+    Json(result.errors),
+    retry_delay.unwrap_or(0),
   ]).rows_affected ==
   Some(1)
+}
+
+///|
+pub impl @moondark_tasks.TaskStore for SqliteTaskBackend with fn recover(
+  self,
+  queue_name~,
+  limit~,
+) {
+  let sql =
+    $|UPDATE \{self.table}
+    #|SET status = CASE WHEN attempts < max_attempts THEN 'ready' ELSE 'failed' END,
+    $|    run_after = CASE WHEN attempts < max_attempts THEN \{NOW_MS} ELSE run_after END,
+    #|    started_at = CASE WHEN attempts >= max_attempts THEN started_at END,
+    $|    finished_at = CASE WHEN attempts >= max_attempts THEN \{NOW_MS} END,
+    #|    lease_expires_at = NULL,
+    #|    errors = json_insert(errors, '$[#]', json_object('exception','task lease expired','traceback',''))
+    #|WHERE id IN (
+    $|  SELECT id FROM \{self.table}
+    $|  WHERE queue_name = ?1 AND status = 'running' AND lease_expires_at <= \{NOW_MS}
+    #|  ORDER BY lease_expires_at, id LIMIT ?2
+    #|)
+  if limit <= 0 {
+    return 0
+  }
+  let count = self.db.execute(sql, params=[queue_name, limit]).rows_affected
+  guard count is Some(n) else { fail("tasks: missing recovery count") }
+  n.to_int()
 }
 
 ///|
@@ -155,48 +163,10 @@ pub extend SqliteTaskBackend with @moondark_tasks.TaskStore::{
   claim,
   renew,
   save,
+  recover,
 }
 
 ///|
-/// Columns supplied when inserting a new task.
-const RESULT_COLUMNS : String = "id, task_name, status, args, run_after, enqueued_at, started_at, finished_at, attempts, max_attempts, return_value, errors, worker_ids"
-
-///|
-/// The `INSERT` used by `enqueue`, in the column order of
-/// `insert_params`.
-fn SqliteTaskBackend::insert_sql(self : Self) -> String {
-  "INSERT INTO \{self.table} (\{RESULT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-}
-
-///|
-/// The `INSERT` parameters of a fresh `Ready` row, in
-/// `RESULT_COLUMNS` order.
-fn insert_params(
-  id : String,
-  task : @moondark_tasks.TaskArgs,
-  args : Json,
-  enqueued_at : Int64,
-) -> Array[&@moondark_database.ToSql] {
-  [
-    id,
-    task.name,
-    "ready",
-    args,
-    task.run_after,
-    enqueued_at,
-    (None : Int64?),
-    (None : Int64?),
-    0,
-    task.max_attempts,
-    (None : Int64?),
-    "[]",
-    "[]",
-  ]
-}
-
-///|
-/// Rebuild the `TaskResult` of one row selected with
-/// `RESULT_COLUMNS`.
 fn result_of_row(
   row : @moondark_database.Row,
 ) -> @moondark_tasks.TaskResult raise {
@@ -207,10 +177,11 @@ fn result_of_row(
   let worker_ids : Array[String] = @json.from_json(row.get_name("worker_ids"))
   @moondark_tasks.TaskResult::{
     id: (row.get_name("id") : String),
+    queue_name: row.get_name("queue_name"),
     task_name: (row.get_name("task_name") : String),
     status: status_of((row.get_name("status") : String)),
     args: row.get_name("args"),
-    run_after: (row.get_name("run_after") : Int64?),
+    run_after: (row.get_name("run_after") : Int64),
     enqueued_at: (row.get_name("enqueued_at") : Int64),
     started_at: (row.get_name("started_at") : Int64?),
     lease_expires_at: row.get_name("lease_expires_at"),

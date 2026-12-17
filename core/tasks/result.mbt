@@ -56,15 +56,16 @@ pub(all) struct TaskResult {
   id : String
   /// `Task.name` this result belongs to.
   task_name : String
+  queue_name : String
   status : TaskResultStatus
   /// serialized task arguments.
   args : Json
-  /// unix timestamp in ms; `None` runs as soon as possible.
-  run_after : Int64?
+  /// Earliest claim time in Unix ms, updated on retry.
+  run_after : Int64
   /// unix timestamp in ms.
   enqueued_at : Int64
   started_at : Int64?
-  /// Unix ms at which this attempt loses ownership, or None without a lease.
+  /// Unix ms at which this attempt loses ownership, or None outside Running.
   lease_expires_at : Int64?
   finished_at : Int64?
   /// number of times the task has been claimed, counting the in-flight

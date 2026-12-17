@@ -7,7 +7,11 @@ import {
 }
 
 // Values
+pub async fn check_concurrency(@database.DB, &@tasks.DBTaskBackend, &@tasks.TaskStore) -> Unit
+
 pub async fn check_leases(@database.DB, &@tasks.DBTaskBackend, &@tasks.TaskStore) -> Unit
+
+pub async fn check_queues(@database.DB, &@tasks.DBTaskBackend, &@tasks.TaskStore) -> Unit
 
 // Errors
 

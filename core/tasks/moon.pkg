@@ -3,6 +3,7 @@ supported_targets = "native"
 import {
   "KKKIIO/moondark/database",
   "moonbitlang/async",
+  "moonbitlang/core/bench",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/x/uuid",

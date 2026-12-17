@@ -19,6 +19,7 @@ pub(all) struct Task[T] {
   /// unique name; a worker resolves a claimed row back to a
   /// `TaskHandler` through it.
   name : String
+  queue_name : String
   /// claim budget written onto every row this task enqueues: total
   /// attempts allowed, counting the first (>= 1). `1` means a failed
   /// task is never retried.
@@ -27,15 +28,18 @@ pub(all) struct Task[T] {
 
 ///|
 /// Define a task — the equivalent of Django's `@task` decorator.
-/// `max_attempts` defaults to 5.
+/// `max_attempts` defaults to 5. The default queue is "default".
+/// Empty queue names and budgets below one raise InvalidTask.
 pub fn[T] Task::new(
   name~ : String,
+  queue_name~ : String = "default",
   max_attempts~ : Int32 = 5,
 ) -> Task[T] raise InvalidTask {
   if max_attempts < 1 {
     raise InvalidTask("tasks: max_attempts must be at least 1")
   }
-  Task::{ name, max_attempts, }
+  validate_queue(queue_name)
+  Task::{ name, queue_name, max_attempts, }
 }
 
 ///|
@@ -43,17 +47,24 @@ pub fn[T] Task::new(
 /// atomically with the transaction's other writes, so a worker can
 /// only ever see both or neither (the transactional outbox). Returns
 /// the new task id. `run_after` defers the first attempt to that
-/// unix-ms timestamp; `None` runs as soon as a worker claims it.
+/// unix-ms timestamp. Override the task queue with a nonempty `queue_name`.
 pub async fn[T : ToJson] Task::enqueue(
   self : Task[T],
   backend : &DBTaskBackend,
   tx : @database.Transaction,
   args~ : T,
+  queue_name~ : String = self.queue_name,
   run_after? : Int64,
 ) -> String {
+  validate_queue(queue_name)
   backend.enqueue(
     tx,
-    TaskArgs::{ name: self.name, run_after, max_attempts: self.max_attempts, },
+    TaskArgs::{
+      name: self.name,
+      queue_name,
+      run_after,
+      max_attempts: self.max_attempts,
+    },
     args.to_json(),
   )
 }
@@ -81,5 +92,12 @@ pub fn[T : FromJson] Task::bind(
   TaskHandler::{
     name: self.name,
     func: (ctx, args) => func(ctx, @json.from_json(args)),
+  }
+}
+
+///|
+fn validate_queue(name : String) -> Unit raise InvalidTask {
+  if name.is_empty() {
+    raise InvalidTask("tasks: queue_name must not be empty")
   }
 }

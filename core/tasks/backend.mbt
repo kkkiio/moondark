@@ -28,6 +28,7 @@ pub(all) struct TaskArgs {
   /// unique name used by workers to resolve the row back to a
   /// `TaskHandler`.
   name : String
+  queue_name : String
   /// unix timestamp in ms; `None` runs as soon as a worker claims it.
   run_after : Int64?
   /// claim budget: total attempts allowed, counting the first (>= 1).
@@ -61,13 +62,15 @@ pub fn DummyBackend::new(
 /// its new id.
 pub impl DBTaskBackend for DummyBackend with fn enqueue(self, _tx, task, args) {
   let id = task_id()
+  let now = (self.now)()
   self.results.push(TaskResult::{
     id,
     task_name: task.name,
+    queue_name: task.queue_name,
     status: Ready,
     args,
-    run_after: task.run_after,
-    enqueued_at: (self.now)(),
+    run_after: task.run_after.unwrap_or(now),
+    enqueued_at: now,
     started_at: None,
     lease_expires_at: None,
     finished_at: None,
@@ -94,61 +97,54 @@ pub extend DummyBackend with DBTaskBackend::{enqueue, get_result}
 ///|
 pub impl TaskStore for DummyBackend with fn claim(
   self,
+  queue_name~,
   worker_id~,
-  now~,
-  lease_expires_at~,
+  lease_duration~,
 ) {
-  for i, result in self.results {
-    let mut errors = result.errors
-    match result.status {
-      Ready => if result.run_after is Some(due) && due > now { continue }
-      Running => {
-        guard lease_expires_at is Some(_) &&
-          result.lease_expires_at is Some(expiry) &&
-          expiry <= now else {
-          continue
-        }
-        errors = [..errors, { exception: "task lease expired", traceback: "", }]
-        if result.attempts >= result.max_attempts {
-          self.results[i] = {
-            ..result,
-            status: Failed,
-            finished_at: Some(now),
-            lease_expires_at: None,
-            errors,
-          }
-          continue
-        }
+  let now = (self.now)()
+  let mut candidate : Int32? = None
+  for i, row in self.results {
+    if row.queue_name != queue_name ||
+      row.status != Ready ||
+      row.run_after > now {
+      continue
+    }
+    if candidate is Some(j) {
+      let prev = self.results[j]
+      if (row.run_after, row.enqueued_at, row.id) >=
+        (prev.run_after, prev.enqueued_at, prev.id) {
+        continue
       }
-      _ => continue
     }
-    let claimed = TaskResult::{
-      ..result,
-      status: Running,
-      attempts: result.attempts + 1,
-      started_at: Some(now),
-      lease_expires_at,
-      errors,
-      worker_ids: [..result.worker_ids, worker_id],
-    }
-    self.results[i] = claimed
-    return Some(claimed)
+    candidate = Some(i)
   }
-  None
+  guard candidate is Some(i) else { return None }
+  let row = self.results[i]
+  let claimed = {
+    ..row,
+    status: Running,
+    attempts: row.attempts + 1,
+    started_at: Some(now),
+    lease_expires_at: Some(now + lease_duration),
+    worker_ids: [..row.worker_ids, worker_id],
+  }
+  self.results[i] = claimed
+  Some(claimed)
 }
 
 ///|
 fn DummyBackend::owned(
   self : Self,
-  attempt : TaskResult,
+  id : String,
+  attempt : Int32,
   now : Int64,
 ) -> Int32? {
-  for i, stored in self.results {
-    if stored.id == attempt.id &&
-      stored.status is Running &&
-      stored.attempts == attempt.attempts &&
-      stored.worker_ids == attempt.worker_ids &&
-      stored.lease_expires_at.map_or(true, expiry => now < expiry) {
+  for i, row in self.results {
+    if row.id == id &&
+      row.status is Running &&
+      row.attempts == attempt &&
+      row.lease_expires_at is Some(expiry) &&
+      expiry > now {
       return Some(i)
     }
   }
@@ -158,28 +154,110 @@ fn DummyBackend::owned(
 ///|
 pub impl TaskStore for DummyBackend with fn renew(
   self,
-  attempt,
-  now~,
-  lease_expires_at~,
+  id~,
+  attempt~,
+  lease_duration~,
 ) {
-  guard self.owned(attempt, now) is Some(i) else { return false }
-  let stored = self.results[i]
-  guard stored.lease_expires_at is Some(old) && lease_expires_at > old else {
+  let now = (self.now)()
+  guard self.owned(id, attempt, now) is Some(i) else { return false }
+  let row = self.results[i]
+  if row.lease_expires_at.unwrap() < now + lease_duration {
+    self.results[i] = { ..row, lease_expires_at: Some(now + lease_duration), }
+  }
+  true
+}
+
+///|
+pub impl TaskStore for DummyBackend with fn save(self, result, retry_delay?) {
+  let now = (self.now)()
+  guard self.owned(result.id, result.attempts, now) is Some(i) else {
     return false
   }
-  self.results[i] = { ..stored, lease_expires_at: Some(lease_expires_at), }
+  if result.status is Running {
+    return false
+  }
+  let row = self.results[i]
+  let retry = result.status == Ready
+  self.results[i] = {
+    ..row,
+    status: result.status,
+    errors: result.errors,
+    return_value: result.return_value,
+    lease_expires_at: None,
+    started_at: if retry {
+      None
+    } else {
+      row.started_at
+    },
+    run_after: if retry {
+      now + retry_delay.unwrap_or(0)
+    } else {
+      row.run_after
+    },
+    finished_at: if retry {
+      None
+    } else {
+      Some(now)
+    },
+  }
   true
 }
 
 ///|
-pub impl TaskStore for DummyBackend with fn save(self, result, now~) {
-  guard self.owned(result, now) is Some(i) else { return false }
-  self.results[i] = { ..result, lease_expires_at: None, }
-  true
+pub impl TaskStore for DummyBackend with fn recover(self, queue_name~, limit~) {
+  let now = (self.now)()
+  let expired = []
+  for i, row in self.results {
+    if row.queue_name == queue_name &&
+      row.status is Running &&
+      row.lease_expires_at is Some(deadline) &&
+      deadline <= now {
+      expired.push((deadline, row.id, i))
+    }
+  }
+  expired.sort()
+  let mut count = 0
+  for (_, _, i) in expired {
+    if count >= limit {
+      break
+    }
+    let row = self.results[i]
+    let retry = row.attempts < row.max_attempts
+    self.results[i] = {
+      ..row,
+      status: if retry {
+        Ready
+      } else {
+        Failed
+      },
+      run_after: if retry {
+        now
+      } else {
+        row.run_after
+      },
+      started_at: if retry {
+        None
+      } else {
+        row.started_at
+      },
+      finished_at: if retry {
+        None
+      } else {
+        Some(now)
+      },
+      lease_expires_at: None,
+      errors: [
+        ..row.errors,
+        { exception: "task lease expired", traceback: "", },
+      ],
+    }
+    count += 1
+  }
+  count
 }
 
 ///|
-pub extend DummyBackend with TaskStore::{claim, renew, save}
+pub extend DummyBackend with TaskStore::{claim, renew, save, recover}
 
 ///|
 /// Drop all stored results.

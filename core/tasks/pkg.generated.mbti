@@ -20,27 +20,30 @@ pub struct DummyBackend {
   results : Array[TaskResult]
   now : () -> Int64
 }
-pub async fn DummyBackend::claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> TaskResult?
+pub async fn DummyBackend::claim(Self, queue_name~ : String, worker_id~ : String, lease_duration~ : Int64) -> TaskResult?
 pub fn DummyBackend::clear(Self) -> Unit
 pub async fn DummyBackend::enqueue(Self, @database.Transaction, TaskArgs, @json.Json) -> String
 pub async fn DummyBackend::get_result(Self, String, String) -> TaskResult?
 pub fn DummyBackend::new(now? : () -> Int64) -> Self
-pub async fn DummyBackend::renew(Self, TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
-pub async fn DummyBackend::save(Self, TaskResult, now~ : Int64) -> Bool
+pub async fn DummyBackend::recover(Self, queue_name~ : String, limit~ : Int32) -> Int32
+pub async fn DummyBackend::renew(Self, id~ : String, attempt~ : Int32, lease_duration~ : Int64) -> Bool
+pub async fn DummyBackend::save(Self, TaskResult, retry_delay? : Int64) -> Bool
 pub impl DBTaskBackend for DummyBackend
 pub impl TaskStore for DummyBackend
 
 pub(all) struct Task[T] {
   name : String
+  queue_name : String
   max_attempts : Int32
 }
 pub fn[T : @json.FromJson] Task::bind(Self[T], async (TaskContext, T) -> @json.Json) -> TaskHandler
-pub async fn[T : @json.ToJson] Task::enqueue(Self[T], &DBTaskBackend, @database.Transaction, args~ : T, run_after? : Int64) -> String
+pub async fn[T : @json.ToJson] Task::enqueue(Self[T], &DBTaskBackend, @database.Transaction, args~ : T, queue_name? : String, run_after? : Int64) -> String
 pub async fn[T] Task::get_result(Self[T], &DBTaskBackend, String) -> TaskResult?
-pub fn[T] Task::new(name~ : String, max_attempts? : Int32) -> Self[T] raise InvalidTask
+pub fn[T] Task::new(name~ : String, queue_name? : String, max_attempts? : Int32) -> Self[T] raise InvalidTask
 
 pub(all) struct TaskArgs {
   name : String
+  queue_name : String
   run_after : Int64?
   max_attempts : Int32
 }
@@ -72,9 +75,10 @@ pub struct TaskHandler {
 pub(all) struct TaskResult {
   id : String
   task_name : String
+  queue_name : String
   status : TaskResultStatus
   args : @json.Json
-  run_after : Int64?
+  run_after : Int64
   enqueued_at : Int64
   started_at : Int64?
   lease_expires_at : Int64?
@@ -106,18 +110,20 @@ pub struct Worker {
   store : &TaskStore
   tasks : Map[String, TaskHandler]
   id : String
+  queue_name : String
   poll_interval : Int32
   backoff : (Int32) -> Int64
-  lease_duration : Int64?
+  lease_duration : Int64
   unhealthy_after : Int64
   mut last_success : Int64
-  mut executing : Bool
+  mut active_tasks : Int32
   mut unhealthy_logged : Bool
   now : () -> Int64
+  // private fields
 }
 pub fn Worker::is_healthy(Self) -> Bool
 pub fn Worker::last_heartbeat(Self) -> Int64
-pub fn Worker::new(store~ : &TaskStore, tasks~ : Array[TaskHandler], id? : String, poll_interval? : Int32, backoff? : (Int32) -> Int64, lease_duration? : Int64?, unhealthy_after? : Int64, now? : () -> Int64) -> Self raise InvalidTask
+pub fn Worker::new(store~ : &TaskStore, tasks~ : Array[TaskHandler], id? : String, queue_name? : String, concurrency? : Int32, poll_interval? : Int32, backoff? : (Int32) -> Int64, lease_duration? : Int64, unhealthy_after? : Int64, now? : () -> Int64) -> Self raise InvalidTask
 pub async fn Worker::run(Self) -> Unit
 pub async fn Worker::run_once(Self) -> Bool
 
@@ -130,7 +136,8 @@ pub(open) trait DBTaskBackend {
 }
 
 pub(open) trait TaskStore {
-  async fn claim(Self, worker_id~ : String, now~ : Int64, lease_expires_at~ : Int64?) -> TaskResult?
-  async fn renew(Self, TaskResult, now~ : Int64, lease_expires_at~ : Int64) -> Bool
-  async fn save(Self, TaskResult, now~ : Int64) -> Bool
+  async fn claim(Self, queue_name~ : String, worker_id~ : String, lease_duration~ : Int64) -> TaskResult?
+  async fn renew(Self, id~ : String, attempt~ : Int32, lease_duration~ : Int64) -> Bool
+  async fn save(Self, TaskResult, retry_delay? : Int64) -> Bool
+  async fn recover(Self, queue_name~ : String, limit~ : Int32) -> Int32
 }
