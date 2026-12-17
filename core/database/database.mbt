@@ -19,10 +19,45 @@ pub(all) suberror DatabaseError {
   ColumnNotFound(String)
   /// Column value could not be decoded into the requested MoonBit type.
   Decode(expected~ : String, actual~ : Value)
+  /// The database server rejected an operation with a structured error.
+  ///
+  /// `message` is the server's primary error text. `code` follows each
+  /// driver's native convention — SQLSTATE for PostgreSQL, the result-code
+  /// name for SQLite — and is classification, not identity: match this
+  /// variant for programmatic handling. Fields the server may attach for
+  /// humans, such as PostgreSQL's `detail`, `hint`, `position` or
+  /// `internal_query`, stay out of this boundary; the message already
+  /// names the failing object for common error classes.
+  Server(message~ : String, code~ : String?)
 }
 
 ///|
 pub extend DatabaseError with Debug::{to_repr}
+
+///|
+/// One-line diagnostics for logs and error messages, not a stable contract.
+/// Field-level detail stays available through `Debug`.
+pub impl Show for DatabaseError with fn to_string(self) {
+  match self {
+    Server(message~, code~) =>
+      match code {
+        Some(code) => "[\{code}] \{message}"
+        None => message
+      }
+    Closed(detail) => "database closed: \{detail}"
+    ScopeExpired => "database scope expired"
+    ExecutorAlreadyStarted => "database executor already started"
+    ArityMismatch(expected~, actual~) =>
+      "database parameter count mismatch: expected \{expected}, got \{actual}"
+    RowCount(detail) => detail
+    ColumnNotFound(name) => "database column not found: \{name}"
+    Decode(expected~, actual~) =>
+      "database decode failed: expected \{expected}, got \{@debug.to_string(actual.to_repr())}"
+  }
+}
+
+///|
+pub extend DatabaseError with Show::{to_string, output}
 
 ///|
 /// Common query and execution operations shared by `DB`, `Conn`, and `Transaction`.

@@ -134,6 +134,15 @@ async fn[T] Conn::op(_self : Conn, f : async () -> T) -> T {
     // The client's operation gate rejects work on a closed connection
     // before it reaches the wire, so it was never sent to the server.
     @client.ClientError::Closed(_) as e => raise @driver.BadConn(e)
+    // Structured server rejections cross the boundary with their primary
+    // message and SQLSTATE so callers can read and classify them; the
+    // server may already have executed the operation, so it stays
+    // non-retryable like every other error here.
+    @client.ClientError::Database(err) =>
+      raise @moondark_database.DatabaseError::Server(
+        message=err.message,
+        code=err.code,
+      )
     e => raise e
   }
 }

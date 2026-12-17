@@ -59,6 +59,34 @@ struct Connector {
 }
 
 ///|
+/// SQLite result-code name for the backend-neutral server error: the
+/// extended result code when one applies, otherwise the primary code.
+fn sqlite_code_name(
+  code : @sqlite3.ErrorCode,
+  extended : @sqlite3.ExtendedCode?,
+) -> String {
+  match extended {
+    Some(ext) => @debug.to_string(@debug.Debug::to_repr(ext))
+    None => @debug.to_string(@debug.Debug::to_repr(code))
+  }
+}
+
+///|
+/// Report `SqliteError` as the backend-neutral server error at the driver
+/// boundary: the message is SQLite's own text and `code` carries the
+/// result-code name. Other errors pass through unchanged.
+async fn[T] op(f : async () -> T) -> T {
+  f() catch {
+    @sqlite3.SqliteError(code~, extended~, msg~) =>
+      raise @moondark_database.DatabaseError::Server(
+        message=msg,
+        code=Some(sqlite_code_name(code, extended)),
+      )
+    e => raise e
+  }
+}
+
+///|
 /// SQLite connections are self-sufficient: `connect` pairs the fresh
 /// `sqlite3.Connection` with a `@driver.NoopExecutor`.
 pub impl @driver.Connector for Connector with fn connect(self) {
@@ -82,7 +110,7 @@ struct Conn {
 
 ///|
 pub impl @driver.Conn for Conn with fn prepare(self, sql) {
-  Stmt::{ inner: self.inner.prepare_async(sql), conn: self.inner, }
+  op(() => Stmt::{ inner: self.inner.prepare_async(sql), conn: self.inner, })
 }
 
 ///|
@@ -92,10 +120,12 @@ pub impl @driver.Conn for Conn with fn close(self) {
 
 ///|
 pub impl @driver.Conn for Conn with fn begin(self) {
-  let stmt = self.inner.prepare_async("BEGIN")
-  defer stmt.finalize()
-  ignore(stmt.step_async())
-  Tx::{ conn: self.inner, }
+  op(() => {
+    let stmt = self.inner.prepare_async("BEGIN")
+    defer stmt.finalize()
+    ignore(stmt.step_async())
+    Tx::{ conn: self.inner, }
+  })
 }
 
 ///|
@@ -107,24 +137,28 @@ pub impl @driver.Conn for Conn with fn is_valid(_self) {
 ///|
 /// Roll back any transaction left open by SQL issued inside a connection scope.
 pub impl @driver.Conn for Conn with fn reset_session(self) {
-  let stmt = self.inner.prepare_async("ROLLBACK")
-  defer (stmt.finalize() catch { _ => () })
-  ignore(stmt.step_async()) catch {
-    @sqlite3.SqliteError(
-      code=Error,
-      msg="cannot rollback - no transaction is active",
-      ..
-    ) => ()
-    e => raise e
-  }
+  op(() => {
+    let stmt = self.inner.prepare_async("ROLLBACK")
+    defer (stmt.finalize() catch { _ => () })
+    ignore(stmt.step_async()) catch {
+      @sqlite3.SqliteError(
+        code=Error,
+        msg="cannot rollback - no transaction is active",
+        ..
+      ) => ()
+      e => raise e
+    }
+  })
 }
 
 ///|
 /// `ping` runs `SELECT 1` to verify the connection is still alive.
 pub impl @driver.Conn for Conn with fn ping(self) {
-  let stmt = self.inner.prepare_async("SELECT 1")
-  defer stmt.finalize()
-  ignore(stmt.step_async())
+  op(() => {
+    let stmt = self.inner.prepare_async("SELECT 1")
+    defer stmt.finalize()
+    ignore(stmt.step_async())
+  })
 }
 
 ///|
@@ -133,30 +167,32 @@ pub impl @driver.Conn for Conn with fn ping(self) {
 /// statements before a failing one stay committed unless the script
 /// (or the caller) brackets them in `BEGIN`/`COMMIT`.
 pub impl @driver.Conn for Conn with fn batch_execute(self, script) {
-  let mut rest = script[:]
-  while true {
-    guard self.inner.prepare_next_async(rest) is Some((stmt, tail)) else {
-      break
+  op(() => {
+    let mut rest = script[:]
+    while true {
+      guard self.inner.prepare_next_async(rest) is Some((stmt, tail)) else {
+        break
+      }
+      rest = tail
+      let stepped : Result[Unit, Error] = Ok(
+        while true {
+          match stmt.step_async() {
+            Row => ()
+            Done(..) => break
+          }
+        },
+      ) catch {
+        e => Err(e)
+      }
+      stmt.finalize() catch {
+        _ => ()
+      }
+      match stepped {
+        Ok(_) => ()
+        Err(e) => raise e
+      }
     }
-    rest = tail
-    let stepped : Result[Unit, Error] = Ok(
-      while true {
-        match stmt.step_async() {
-          Row => ()
-          Done(..) => break
-        }
-      },
-    ) catch {
-      e => Err(e)
-    }
-    stmt.finalize() catch {
-      _ => ()
-    }
-    match stepped {
-      Ok(_) => ()
-      Err(e) => raise e
-    }
-  }
+  })
 }
 
 ///|
@@ -178,16 +214,20 @@ struct Tx {
 
 ///|
 pub impl @driver.Tx for Tx with fn commit(self) {
-  let stmt = self.conn.prepare_async("COMMIT")
-  defer stmt.finalize()
-  ignore(stmt.step_async())
+  op(() => {
+    let stmt = self.conn.prepare_async("COMMIT")
+    defer stmt.finalize()
+    ignore(stmt.step_async())
+  })
 }
 
 ///|
 pub impl @driver.Tx for Tx with fn rollback(self) {
-  let stmt = self.conn.prepare_async("ROLLBACK")
-  defer stmt.finalize()
-  ignore(stmt.step_async())
+  op(() => {
+    let stmt = self.conn.prepare_async("ROLLBACK")
+    defer stmt.finalize()
+    ignore(stmt.step_async())
+  })
 }
 
 ///|
@@ -219,7 +259,7 @@ fn Stmt::bind(self : Stmt, args : ArrayView[@driver.Value]) -> Unit raise {
 
 ///|
 pub impl @driver.Stmt for Stmt with fn close(self) {
-  self.inner.finalize()
+  op(() => self.inner.finalize())
 }
 
 ///|
@@ -231,53 +271,58 @@ pub impl @driver.Stmt for Stmt with fn num_input(_self) {
 
 ///|
 pub impl @driver.Stmt for Stmt with fn exec(self, args) {
-  errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
-  self.bind(args)
-  let mut changes : Int64? = None
-  while true {
-    match self.inner.step_async() {
-      Row => ()
-      Done(changes=done) => {
-        changes = done
-        break
-      }
-    }
-  }
-  let last_insert_id = match changes {
-    Some(_) => {
-      // sqlite3_last_insert_rowid is not exposed; probe it on the same
-      // connection so the job runs after the write on this executor.
-      let probe = self.conn.prepare_async("SELECT last_insert_rowid()")
-      defer probe.finalize()
-      if probe.step_async() is Row {
-        match (probe.column(index=0) : Int64) {
-          0 => None
-          id => Some(id)
+  op(() => {
+    errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
+    self.bind(args)
+    let mut changes : Int64? = None
+    while true {
+      match self.inner.step_async() {
+        Row => ()
+        Done(changes=done) => {
+          changes = done
+          break
         }
-      } else {
-        None
       }
     }
-    None => None
-  }
-  { rows_affected: changes, last_insert_id, }
+    let last_insert_id = match changes {
+      Some(_) => {
+        // sqlite3_last_insert_rowid is not exposed; probe it on the same
+        // connection so the job runs after the write on this executor.
+        let probe = self.conn.prepare_async("SELECT last_insert_rowid()")
+        defer probe.finalize()
+        if probe.step_async() is Row {
+          match (probe.column(index=0) : Int64) {
+            0 => None
+            id => Some(id)
+          }
+        } else {
+          None
+        }
+      }
+      None => None
+    }
+    { rows_affected: changes, last_insert_id, }
+  })
 }
 
 ///|
 pub impl @driver.Stmt for Stmt with fn query(self, args) {
-  errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
-  self.bind(args)
-  let first = self.inner.step_async()
-  let columns = []
-  for i in 0..<self.inner.column_count() {
-    columns.push(self.inner.column_name(index=i))
-  }
-  Rows::{
-    inner: self.inner,
-    columns,
-    prefetched: first is Row,
-    exhausted: first is Done(..),
-  }
+  op(() => {
+    errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
+    self.bind(args)
+    let first = self.inner.step_async()
+    let columns = []
+    for i in 0..<self.inner.column_count() {
+      columns.push(self.inner.column_name(index=i))
+    }
+    (
+      Rows::{
+        inner: self.inner,
+        columns,
+        prefetched: first is Row,
+        exhausted: first is Done(..),
+      } : &@driver.Rows)
+  })
 }
 
 ///|
@@ -298,27 +343,29 @@ pub impl @driver.Rows for Rows with fn columns(self) {
 
 ///|
 pub impl @driver.Rows for Rows with fn next(self, dest) {
-  errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
-  if self.exhausted {
-    return false
-  }
-  if self.prefetched {
-    self.prefetched = false
-  } else if self.inner.step_async() is Done(..) {
-    self.exhausted = true
-    return false
-  }
-  for i in 0..<dest.length() {
-    let value : @sqlite3.Value = self.inner.column(index=i)
-    dest[i] = match value {
-      Null => Null
-      Integer(v) => Int64(v)
-      Real(v) => Double(v)
-      Text(v) => String(v)
-      Blob(v) => Bytes(v)
+  op(() => {
+    errdefer (self.inner.reset(clear_bindings=true) catch { _ => () })
+    if self.exhausted {
+      return false
     }
-  }
-  true
+    if self.prefetched {
+      self.prefetched = false
+    } else if self.inner.step_async() is Done(..) {
+      self.exhausted = true
+      return false
+    }
+    for i in 0..<dest.length() {
+      let value : @sqlite3.Value = self.inner.column(index=i)
+      dest[i] = match value {
+        Null => Null
+        Integer(v) => Int64(v)
+        Real(v) => Double(v)
+        Text(v) => String(v)
+        Blob(v) => Bytes(v)
+      }
+    }
+    true
+  })
 }
 
 ///|

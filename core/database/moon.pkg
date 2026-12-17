@@ -4,6 +4,7 @@ import {
   "KKKIIO/moondark/database/driver",
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
+  "moonbitlang/core/debug",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/core/string",

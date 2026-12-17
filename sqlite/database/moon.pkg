@@ -1,5 +1,6 @@
 import {
   "moonbit-community/sqlite3",
+  "moonbitlang/core/debug",
   "KKKIIO/moondark/database" @moondark_database,
   "KKKIIO/moondark/database/driver",
   "moonbitlang/x/time",
