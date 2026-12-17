@@ -21,7 +21,7 @@ preferred_target = "native"
 
 name = "KKKIIO/moondark"
 
-version = "0.5.1"
+version = "0.6.0"
 
 readme = "README.mbt.md"
 
